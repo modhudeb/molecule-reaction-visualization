@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Minimalist Flat Background -->
+  <rect width="64" height="64" rx="14" fill="#18181B" />
+  
+  <!-- Outer Hexagonal Geometry -->
+  <path d="M 32 12 L 49 22 L 49 42 L 32 52 L 15 42 L 15 22 Z" 
+        stroke="#FFFFFF" 
+        stroke-width="2.5" 
+        stroke-linecap="round" 
+        stroke-linejoin="round" />
+
+  <!-- Reaction Cross Connection -->
+  <line x1="15" y1="22" x2="49" y2="42" stroke="#A1A1AA" stroke-width="1.5" stroke-dasharray="3 3" />
+  <line x1="49" y1="22" x2="15" y2="42" stroke="#A1A1AA" stroke-width="1.5" stroke-dasharray="3 3" />
+
+  <!-- Atom Nodes (Clean Solid) -->
+  <circle cx="32" cy="12" r="4" fill="#38BDF8" />
+  <circle cx="49" cy="22" r="3.5" fill="#FFFFFF" />
+  <circle cx="49" cy="42" r="3.5" fill="#34D399" />
+  <circle cx="32" cy="52" r="4" fill="#F87171" />
+  <circle cx="15" cy="42" r="3.5" fill="#FBBF24" />
+  <circle cx="15" cy="22" r="3.5" fill="#FFFFFF" />
+
+  <!-- Center Active Kernel -->
+  <circle cx="32" cy="32" r="3" fill="#FFFFFF" />
+</svg>
