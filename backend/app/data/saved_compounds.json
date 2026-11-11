@@ -1,5 +1,598 @@
 [
   {
+    "id": "saved-f48fc503",
+    "name": "Hydration Ethanol",
+    "formula": "C2H6O",
+    "smiles": "CCO",
+    "equation": "C2H4 + H2O -> C2H6O",
+    "notes": "Ethylene hydration product",
+    "structure": {
+      "structureId": "struct-425efe07",
+      "format": "json-atoms-bonds",
+      "atoms": [
+        {
+          "atomId": "a1",
+          "element": "C",
+          "x": 1.2097,
+          "y": -0.258,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a2",
+          "element": "C",
+          "x": -0.0502,
+          "y": 0.5707,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a3",
+          "element": "O",
+          "x": -1.1594,
+          "y": -0.3127,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        }
+      ],
+      "bonds": [
+        {
+          "bondId": "b1-2",
+          "atomId1": "a1",
+          "atomId2": "a2",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        },
+        {
+          "bondId": "b2-3",
+          "atomId1": "a2",
+          "atomId2": "a3",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        }
+      ],
+      "content": "\n     RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    1.2097   -0.2580    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0502    0.5707    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.1594   -0.3127    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n",
+      "canonicalSmiles": "CCO",
+      "formula": "C2H6O",
+      "charge": 0,
+      "molecularWeight": 46.069,
+      "coordinateUnits": "angstrom",
+      "provenance": {
+        "source": "rdkit",
+        "toolVersion": "2026.9.1",
+        "createdAt": "2026-11-09T11:36:16.793652+00:00",
+        "method": "RDKit ETKDGv3 + UFF/MMFF94",
+        "software": null,
+        "force_field": null,
+        "calculator": null,
+        "optimization_status": "not_asserted",
+        "geometry_status": "locally_generated_conformer",
+        "source_record_url": null,
+        "source_record_id": null
+      },
+      "validation": null,
+      "limitations": []
+    }
+  },
+  {
+    "id": "saved-f47040de",
+    "name": "Hydration Ethanol",
+    "formula": "C2H6O",
+    "smiles": "CCO",
+    "equation": "C2H4 + H2O -> C2H6O",
+    "notes": "Ethylene hydration product",
+    "structure": {
+      "structureId": "struct-425efe07",
+      "format": "json-atoms-bonds",
+      "atoms": [
+        {
+          "atomId": "a1",
+          "element": "C",
+          "x": 1.2097,
+          "y": -0.258,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a2",
+          "element": "C",
+          "x": -0.0502,
+          "y": 0.5707,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a3",
+          "element": "O",
+          "x": -1.1594,
+          "y": -0.3127,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        }
+      ],
+      "bonds": [
+        {
+          "bondId": "b1-2",
+          "atomId1": "a1",
+          "atomId2": "a2",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        },
+        {
+          "bondId": "b2-3",
+          "atomId1": "a2",
+          "atomId2": "a3",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        }
+      ],
+      "content": "\n     RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    1.2097   -0.2580    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0502    0.5707    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.1594   -0.3127    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n",
+      "canonicalSmiles": "CCO",
+      "formula": "C2H6O",
+      "charge": 0,
+      "molecularWeight": 46.069,
+      "coordinateUnits": "angstrom",
+      "provenance": {
+        "source": "rdkit",
+        "toolVersion": "2026.9.1",
+        "createdAt": "2026-11-09T11:36:16.793652+00:00",
+        "method": "RDKit ETKDGv3 + UFF/MMFF94",
+        "software": null,
+        "force_field": null,
+        "calculator": null,
+        "optimization_status": "not_asserted",
+        "geometry_status": "locally_generated_conformer",
+        "source_record_url": null,
+        "source_record_id": null
+      },
+      "validation": null,
+      "limitations": []
+    }
+  },
+  {
+    "id": "saved-6e7e4ec1",
+    "name": "Hydration Ethanol",
+    "formula": "C2H6O",
+    "smiles": "CCO",
+    "equation": "C2H4 + H2O -> C2H6O",
+    "notes": "Ethylene hydration product",
+    "structure": {
+      "structureId": "struct-425efe07",
+      "format": "json-atoms-bonds",
+      "atoms": [
+        {
+          "atomId": "a1",
+          "element": "C",
+          "x": 1.2097,
+          "y": -0.258,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a2",
+          "element": "C",
+          "x": -0.0502,
+          "y": 0.5707,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a3",
+          "element": "O",
+          "x": -1.1594,
+          "y": -0.3127,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        }
+      ],
+      "bonds": [
+        {
+          "bondId": "b1-2",
+          "atomId1": "a1",
+          "atomId2": "a2",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        },
+        {
+          "bondId": "b2-3",
+          "atomId1": "a2",
+          "atomId2": "a3",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        }
+      ],
+      "content": "\n     RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    1.2097   -0.2580    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0502    0.5707    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.1594   -0.3127    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n",
+      "canonicalSmiles": "CCO",
+      "formula": "C2H6O",
+      "charge": 0,
+      "molecularWeight": 46.069,
+      "coordinateUnits": "angstrom",
+      "provenance": {
+        "source": "rdkit",
+        "toolVersion": "2026.9.1",
+        "createdAt": "2026-11-09T11:36:16.793652+00:00",
+        "method": "RDKit ETKDGv3 + UFF/MMFF94",
+        "software": null,
+        "force_field": null,
+        "calculator": null,
+        "optimization_status": "not_asserted",
+        "geometry_status": "locally_generated_conformer",
+        "source_record_url": null,
+        "source_record_id": null
+      },
+      "validation": null,
+      "limitations": []
+    }
+  },
+  {
+    "id": "saved-2cff0e89",
+    "name": "Hydration Ethanol",
+    "formula": "C2H6O",
+    "smiles": "CCO",
+    "equation": "C2H4 + H2O -> C2H6O",
+    "notes": "Ethylene hydration product",
+    "structure": {
+      "structureId": "struct-425efe07",
+      "format": "json-atoms-bonds",
+      "atoms": [
+        {
+          "atomId": "a1",
+          "element": "C",
+          "x": 1.2097,
+          "y": -0.258,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a2",
+          "element": "C",
+          "x": -0.0502,
+          "y": 0.5707,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a3",
+          "element": "O",
+          "x": -1.1594,
+          "y": -0.3127,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        }
+      ],
+      "bonds": [
+        {
+          "bondId": "b1-2",
+          "atomId1": "a1",
+          "atomId2": "a2",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        },
+        {
+          "bondId": "b2-3",
+          "atomId1": "a2",
+          "atomId2": "a3",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        }
+      ],
+      "content": "\n     RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    1.2097   -0.2580    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0502    0.5707    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.1594   -0.3127    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n",
+      "canonicalSmiles": "CCO",
+      "formula": "C2H6O",
+      "charge": 0,
+      "molecularWeight": 46.069,
+      "coordinateUnits": "angstrom",
+      "provenance": {
+        "source": "rdkit",
+        "toolVersion": "2026.9.1",
+        "createdAt": "2026-11-09T11:36:16.793652+00:00",
+        "method": "RDKit ETKDGv3 + UFF/MMFF94",
+        "software": null,
+        "force_field": null,
+        "calculator": null,
+        "optimization_status": "not_asserted",
+        "geometry_status": "locally_generated_conformer",
+        "source_record_url": null,
+        "source_record_id": null
+      },
+      "validation": null,
+      "limitations": []
+    }
+  },
+  {
+    "id": "saved-a5235fbf",
+    "name": "Hydration Ethanol",
+    "formula": "C2H6O",
+    "smiles": "CCO",
+    "equation": "C2H4 + H2O -> C2H6O",
+    "notes": "Ethylene hydration product",
+    "structure": {
+      "structureId": "struct-425efe07",
+      "format": "json-atoms-bonds",
+      "atoms": [
+        {
+          "atomId": "a1",
+          "element": "C",
+          "x": 1.2097,
+          "y": -0.258,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a2",
+          "element": "C",
+          "x": -0.0502,
+          "y": 0.5707,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a3",
+          "element": "O",
+          "x": -1.1594,
+          "y": -0.3127,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        }
+      ],
+      "bonds": [
+        {
+          "bondId": "b1-2",
+          "atomId1": "a1",
+          "atomId2": "a2",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        },
+        {
+          "bondId": "b2-3",
+          "atomId1": "a2",
+          "atomId2": "a3",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        }
+      ],
+      "content": "\n     RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    1.2097   -0.2580    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0502    0.5707    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.1594   -0.3127    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n",
+      "canonicalSmiles": "CCO",
+      "formula": "C2H6O",
+      "charge": 0,
+      "molecularWeight": 46.069,
+      "coordinateUnits": "angstrom",
+      "provenance": {
+        "source": "rdkit",
+        "toolVersion": "2026.9.1",
+        "createdAt": "2026-11-09T11:36:16.793652+00:00",
+        "method": "RDKit ETKDGv3 + UFF/MMFF94",
+        "software": null,
+        "force_field": null,
+        "calculator": null,
+        "optimization_status": "not_asserted",
+        "geometry_status": "locally_generated_conformer",
+        "source_record_url": null,
+        "source_record_id": null
+      },
+      "validation": null,
+      "limitations": []
+    }
+  },
+  {
+    "id": "saved-50edf9f9",
+    "name": "Hydration Ethanol",
+    "formula": "C2H6O",
+    "smiles": "CCO",
+    "equation": "C2H4 + H2O -> C2H6O",
+    "notes": "Ethylene hydration product",
+    "structure": {
+      "structureId": "struct-425efe07",
+      "format": "json-atoms-bonds",
+      "atoms": [
+        {
+          "atomId": "a1",
+          "element": "C",
+          "x": 1.2097,
+          "y": -0.258,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a2",
+          "element": "C",
+          "x": -0.0502,
+          "y": 0.5707,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a3",
+          "element": "O",
+          "x": -1.1594,
+          "y": -0.3127,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        }
+      ],
+      "bonds": [
+        {
+          "bondId": "b1-2",
+          "atomId1": "a1",
+          "atomId2": "a2",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        },
+        {
+          "bondId": "b2-3",
+          "atomId1": "a2",
+          "atomId2": "a3",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        }
+      ],
+      "content": "\n     RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    1.2097   -0.2580    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0502    0.5707    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.1594   -0.3127    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n",
+      "canonicalSmiles": "CCO",
+      "formula": "C2H6O",
+      "charge": 0,
+      "molecularWeight": 46.069,
+      "coordinateUnits": "angstrom",
+      "provenance": {
+        "source": "rdkit",
+        "toolVersion": "2026.9.1",
+        "createdAt": "2026-11-09T11:36:16.793652+00:00",
+        "method": "RDKit ETKDGv3 + UFF/MMFF94",
+        "software": null,
+        "force_field": null,
+        "calculator": null,
+        "optimization_status": "not_asserted",
+        "geometry_status": "locally_generated_conformer",
+        "source_record_url": null,
+        "source_record_id": null
+      },
+      "validation": null,
+      "limitations": []
+    }
+  },
+  {
+    "id": "saved-6956edd8",
+    "name": "Hydration Ethanol",
+    "formula": "C2H6O",
+    "smiles": "CCO",
+    "equation": "C2H4 + H2O -> C2H6O",
+    "notes": "Ethylene hydration product",
+    "structure": {
+      "structureId": "struct-425efe07",
+      "format": "json-atoms-bonds",
+      "atoms": [
+        {
+          "atomId": "a1",
+          "element": "C",
+          "x": 1.2097,
+          "y": -0.258,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a2",
+          "element": "C",
+          "x": -0.0502,
+          "y": 0.5707,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        },
+        {
+          "atomId": "a3",
+          "element": "O",
+          "x": -1.1594,
+          "y": -0.3127,
+          "z": 0.0,
+          "formalCharge": 0,
+          "isotope": 0,
+          "aromatic": false,
+          "mapNumber": null
+        }
+      ],
+      "bonds": [
+        {
+          "bondId": "b1-2",
+          "atomId1": "a1",
+          "atomId2": "a2",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        },
+        {
+          "bondId": "b2-3",
+          "atomId1": "a2",
+          "atomId2": "a3",
+          "order": 1.0,
+          "aromatic": false,
+          "stereo": null
+        }
+      ],
+      "content": "\n     RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    1.2097   -0.2580    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.0502    0.5707    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.1594   -0.3127    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\nM  END\n",
+      "canonicalSmiles": "CCO",
+      "formula": "C2H6O",
+      "charge": 0,
+      "molecularWeight": 46.069,
+      "coordinateUnits": "angstrom",
+      "provenance": {
+        "source": "rdkit",
+        "toolVersion": "2026.9.1",
+        "createdAt": "2026-11-09T11:36:16.793652+00:00",
+        "method": "RDKit ETKDGv3 + UFF/MMFF94"
+      }
+    }
+  },
+  {
     "id": "saved-adc62b5d",
     "name": "endo-Norbornene-5,6-dicarboxylic anhydride",
     "formula": "C9H8O3",

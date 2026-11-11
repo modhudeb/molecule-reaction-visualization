@@ -31,7 +31,25 @@ class Settings(BaseSettings):
 
     # PubChem Lookup
     PUBCHEM_ENABLED: bool = True
-    PUBCHEM_TIMEOUT_SECONDS: int = 10
+    PUBCHEM_BASE_URL: str = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
+    PUBCHEM_TIMEOUT_SECONDS: int = 15
+    PUBCHEM_MAX_RETRIES: int = 2
+
+    # Open Babel Settings
+    OPENBABEL_ENABLED: bool = True
+    OPENBABEL_FORCEFIELD: str = "mmff94"  # "mmff94" or "uff"
+    OPENBABEL_STEPS: int = 500
+
+    # ASE Settings (Capability Gated)
+    ASE_ENABLED: bool = True  # Enabled for supported EMT elements: Al, Cu, Ag, Au, Ni, Pd, Pt
+    ASE_CALCULATOR: str = "emt"  # "emt" or "none"
+    ASE_FMAX: float = 0.05
+    ASE_MAX_STEPS: int = 60
+
+    # AI Conformer Model Integration Boundary (Future Model)
+    AI_CONFORMER_PROVIDER: str = "disabled"  # "disabled", "mock", or "http"
+    AI_CONFORMER_MODEL_URL: str = ""
+    AI_CONFORMER_MODEL_VERSION: str = "1.0.0"
 
     # Job Settings
     JOB_TIMEOUT_SECONDS: int = 300

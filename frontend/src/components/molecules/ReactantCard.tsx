@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Trash2,
   Box,
@@ -11,8 +11,11 @@ import {
   ChevronDown,
   ChevronUp,
   Bookmark,
+  Loader2,
+  ExternalLink,
+  HelpCircle,
 } from "lucide-react";
-import { MolecularInput, LegalCombination } from "../../types";
+import { MolecularInput, LegalCombination, CandidateMatch, ResolveResponse } from "../../types";
 import { api } from "../../services/api";
 import { Language, translations } from "../../lib/i18n";
 
@@ -37,23 +40,43 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
   onOpenSketcher,
   lang,
 }) => {
+  // Input & Resolution state
+  const [inputText, setInputText] = useState(reactant.inputValue);
   const [isResolving, setIsResolving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [inputError, setInputError] = useState<string | null>(null);
+  const [warningMessage, setWarningMessage] = useState<string | null>(null);
 
-  // Suggestions Autocomplete
+  // Suggestions Autocomplete state
   const [suggestions, setSuggestions] = useState<any[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
 
-  // Legal combinations state for radicals (e.g. CH3, OH, NH2)
+  // Ambiguity / Candidate matches state
+  const [ambiguousCandidates, setAmbiguousCandidates] = useState<CandidateMatch[]>([]);
+  const [showAmbiguousModal, setShowAmbiguousModal] = useState(false);
+
+  // Radicals state
   const [legalCombinations, setLegalCombinations] = useState<LegalCombination[]>([]);
   const [showLegalCombinations, setShowLegalCombinations] = useState(false);
   const [isRadicalFragment, setIsRadicalFragment] = useState(false);
 
+  // Monotonically increasing request sequence ID & AbortController refs to prevent race conditions
+  const requestIdRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const debounceTimerRef = useRef<any>(null);
+
   const t = translations[lang];
 
-  // Close suggestions on outside click
+  // Sync internal inputText if reactant.inputValue is updated externally (e.g. from Preset or Sketcher)
+  useEffect(() => {
+    if (reactant.inputValue !== inputText && reactant.isValid) {
+      setInputText(reactant.inputValue);
+    }
+  }, [reactant.inputValue, reactant.isValid]);
+
+  // Click outside listener for suggestions dropdown
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
@@ -64,107 +87,224 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Fetch suggestions when typing
-  const handleInputChange = async (val: string) => {
-    onUpdate({
-      ...reactant,
-      inputValue: val,
-      isValid: false,
-    });
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) abortControllerRef.current.abort();
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
+
+  // Centralized resolution function tied to exact request sequence ID
+  const executeResolve = useCallback(
+    async (queryToResolve: string, candidateId?: string) => {
+      const trimmed = queryToResolve.trim();
+      if (!trimmed) return;
+
+      // Abort any ongoing request
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      // Increment sequence ID
+      const currentReqId = ++requestIdRef.current;
+
+      setIsResolving(true);
+      setInputError(null);
+      setWarningMessage(null);
+      setShowSuggestions(false);
+      setHighlightedIndex(-1);
+
+      try {
+        const res: ResolveResponse = await api.resolveMolecule(
+          trimmed,
+          "auto",
+          candidateId,
+          controller.signal
+        );
+
+        // Discard response if a newer request was dispatched in the meantime
+        if (currentReqId !== requestIdRef.current) {
+          return;
+        }
+
+        // Case 1: Ambiguous query with multiple candidates
+        if (res.status === "ambiguous" && res.candidates && res.candidates.length > 0) {
+          setAmbiguousCandidates(res.candidates);
+          setShowAmbiguousModal(true);
+          setInputError(res.message || "Multiple chemical matches found. Please choose.");
+          return;
+        }
+
+        // Case 2: Successfully resolved molecule
+        if (res.found && res.resolved) {
+          setShowAmbiguousModal(false);
+          const formula = res.resolved.molecularFormula?.toUpperCase() || "";
+          const isRad =
+            res.resolved.source === "radical-library" ||
+            formula === "CH3" ||
+            formula === "OH" ||
+            formula === "NH2";
+
+          setIsRadicalFragment(isRad);
+          if (isRad) {
+            const combs = await api.getLegalCombinations(formula.toLowerCase());
+            if (currentReqId === requestIdRef.current) {
+              setLegalCombinations(combs);
+            }
+          } else {
+            setLegalCombinations([]);
+            setShowLegalCombinations(false);
+          }
+
+          if (res.warnings && res.warnings.length > 0) {
+            setWarningMessage(res.warnings[0]);
+          }
+
+          const resolvedValue = res.resolved.canonicalSmiles || trimmed;
+          setInputText(resolvedValue);
+
+          onUpdate({
+            ...reactant,
+            inputValue: resolvedValue,
+            displayName: res.resolved.iupacName || reactant.displayName || trimmed,
+            resolved: res.resolved,
+            structure: res.structure || reactant.structure,
+            isValid: true,
+          });
+        } else {
+          // Fallback to local SMILES validation
+          const valRes = await api.validateSmiles(trimmed);
+          if (currentReqId !== requestIdRef.current) return;
+
+          if (valRes.valid && valRes.canonicalSmiles) {
+            const conf = await api.generateConformer(valRes.canonicalSmiles);
+            if (currentReqId !== requestIdRef.current) return;
+
+            setIsRadicalFragment(false);
+            setLegalCombinations([]);
+            setInputText(valRes.canonicalSmiles);
+
+            onUpdate({
+              ...reactant,
+              inputValue: valRes.canonicalSmiles,
+              resolved: {
+                canonicalSmiles: valRes.canonicalSmiles,
+                molecularFormula: valRes.formula,
+                molecularWeight: valRes.molecularWeight,
+                source: "rdkit-smiles",
+              },
+              structure: conf.structure,
+              isValid: true,
+            });
+          } else {
+            setInputError(valRes.errorMessage || res.message || "Chemical not recognized.");
+          }
+        }
+      } catch (err: any) {
+        if (err.name === "AbortError") return;
+        if (currentReqId === requestIdRef.current) {
+          setInputError(err.message || "Resolution error.");
+        }
+      } finally {
+        if (currentReqId === requestIdRef.current) {
+          setIsResolving(false);
+        }
+      }
+    },
+    [onUpdate, reactant]
+  );
+
+  // Handle typing in input with debounced autocompletion
+  const handleInputChange = (val: string) => {
+    setInputText(val);
     setInputError(null);
+    setWarningMessage(null);
+    setHighlightedIndex(-1);
+
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
 
     if (val.trim().length >= 1) {
-      try {
-        const matches = await api.searchMolecules(val.trim());
-        setSuggestions(matches);
-        setShowSuggestions(matches.length > 0);
-      } catch {
-        setSuggestions([]);
-      }
+      debounceTimerRef.current = setTimeout(async () => {
+        try {
+          const matches = await api.searchMolecules(val.trim());
+          setSuggestions(matches);
+          setShowSuggestions(matches.length > 0);
+        } catch {
+          setSuggestions([]);
+        }
+      }, 200);
     } else {
       setSuggestions([]);
       setShowSuggestions(false);
     }
   };
 
-  const handleResolve = async (val: string) => {
-    if (!val.trim()) return;
-    setIsResolving(true);
-    setInputError(null);
-    setShowSuggestions(false);
+  // Keyboard navigation & Enter handler: strictly prevents selecting stale candidates
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // 1. Ignore if IME composition is active (e.g. Bengali / Asian languages)
+    if (e.nativeEvent.isComposing) {
+      return;
+    }
 
-    try {
-      const res = await api.resolveMolecule(val.trim());
-      if (res.found && res.resolved) {
-        const formula = res.resolved.molecularFormula?.toUpperCase() || "";
-        const isRad =
-          res.resolved.source === "radical-library" ||
-          formula === "CH3" ||
-          formula === "OH" ||
-          formula === "NH2";
-
-        setIsRadicalFragment(isRad);
-
-        if (isRad) {
-          const combs = await api.getLegalCombinations(formula.toLowerCase());
-          setLegalCombinations(combs);
-        } else {
-          setLegalCombinations([]);
-          setShowLegalCombinations(false);
-        }
-
-        onUpdate({
-          ...reactant,
-          inputValue: res.resolved.canonicalSmiles || val,
-          displayName: res.resolved.iupacName || reactant.displayName || val,
-          resolved: res.resolved,
-          structure: res.structure || reactant.structure,
-          isValid: true,
-        });
-      } else {
-        const valRes = await api.validateSmiles(val.trim());
-        if (valRes.valid && valRes.canonicalSmiles) {
-          const conf = await api.generateConformer(valRes.canonicalSmiles);
-          setIsRadicalFragment(false);
-          setLegalCombinations([]);
-          onUpdate({
-            ...reactant,
-            inputValue: valRes.canonicalSmiles,
-            resolved: {
-              canonicalSmiles: valRes.canonicalSmiles,
-              molecularFormula: valRes.formula,
-              molecularWeight: valRes.molecularWeight,
-            },
-            structure: conf.structure,
-            isValid: true,
-          });
-        } else {
-          setInputError(valRes.errorMessage || res.message || "Unrecognized formula.");
-        }
+    if (showSuggestions && suggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setHighlightedIndex((prev) => (prev < suggestions.length - 1 ? prev + 1 : 0));
+        return;
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setHighlightedIndex((prev) => (prev > 0 ? prev - 1 : suggestions.length - 1));
+        return;
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        setShowSuggestions(false);
+        setHighlightedIndex(-1);
+        return;
       }
-    } catch (err: any) {
-      setInputError(err.message || "Resolution error.");
-    } finally {
-      setIsResolving(false);
+    }
+
+    if (e.key === "Enter") {
+      e.preventDefault();
+      // If a candidate is highlighted in the dropdown, select that candidate
+      if (showSuggestions && highlightedIndex >= 0 && highlightedIndex < suggestions.length) {
+        const item = suggestions[highlightedIndex];
+        const val = item.smiles || item.formula || item.symbol || item.id;
+        executeResolve(val, item.candidate_id);
+      } else {
+        // Otherwise, resolve the exact current input text (never an old stale candidate!)
+        executeResolve(inputText);
+      }
     }
   };
 
   const handleSelectSuggestion = (sug: any) => {
-    const val = sug.smiles || sug.formula || sug.id;
-    handleResolve(val);
+    const val = sug.smiles || sug.formula || sug.symbol || sug.id;
+    executeResolve(val, sug.candidate_id);
+  };
+
+  const handleSelectAmbiguousCandidate = (candidate: CandidateMatch) => {
+    setShowAmbiguousModal(false);
+    executeResolve(candidate.title || candidate.smiles || inputText, candidate.candidate_id);
   };
 
   const handleSelectLegalCombination = (comb: LegalCombination) => {
-    handleResolve(comb.formula || comb.smiles);
+    executeResolve(comb.formula || comb.smiles);
     setShowLegalCombinations(false);
   };
 
   const copySmiles = () => {
-    const textToCopy = reactant.resolved?.canonicalSmiles || reactant.inputValue;
+    const textToCopy = reactant.resolved?.canonicalSmiles || inputText;
     navigator.clipboard.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
+
+  const provenance = reactant.structure?.provenance;
 
   return (
     <div
@@ -180,7 +320,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
           <span className="w-5 h-5 rounded-md bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-white text-xs font-mono font-bold flex items-center justify-center border border-zinc-200 dark:border-zinc-800">
             {index + 1}
           </span>
-          <span className="text-xs font-medium text-zinc-800 dark:text-white font-sans">
+          <span className="text-xs font-medium text-zinc-800 dark:text-white font-sans truncate max-w-[140px]">
             {reactant.displayName || `Substrate #${index + 1}`}
           </span>
           {reactant.resolved?.molecularFormula && (
@@ -230,68 +370,123 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
         <div className="flex items-center space-x-1.5">
           <input
             type="text"
-            value={reactant.inputValue}
-            placeholder="e.g. CH3, CuSO4, He, H2O, C1=CCC=C1, or equation..."
+            data-testid="reactant-input"
+            value={inputText}
+            placeholder="e.g. Aspirin, CuSO4, He, Fe2O3, CCO, Zn3..."
             onChange={(e) => handleInputChange(e.target.value)}
             onFocus={() => {
               if (suggestions.length > 0) setShowSuggestions(true);
             }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleResolve(reactant.inputValue);
-            }}
+            onKeyDown={handleKeyDown}
             className="flex-1 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-black text-xs font-mono text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 focus:outline-none focus:border-zinc-500 dark:focus:border-white transition-smooth"
           />
 
           <button
-            onClick={() => handleResolve(reactant.inputValue)}
-            disabled={isResolving || !reactant.inputValue.trim()}
+            onClick={() => executeResolve(inputText)}
+            disabled={isResolving || !inputText.trim()}
             title="Search / Resolve"
-            className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-700 dark:text-white disabled:opacity-40 transition-smooth border border-zinc-200 dark:border-zinc-800"
+            className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-700 dark:text-white disabled:opacity-40 transition-smooth border border-zinc-200 dark:border-zinc-800 flex items-center justify-center"
           >
-            <Search className="w-3.5 h-3.5" />
+            {isResolving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Search className="w-3.5 h-3.5" />
+            )}
           </button>
         </div>
 
-        {/* Autocomplete Dropdown */}
+        {/* Autocomplete Dropdown with Accessible Arrow/Enter Navigation */}
         {showSuggestions && suggestions.length > 0 && (
-          <div className="absolute top-full left-0 right-0 mt-1 z-30 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black shadow-lg overflow-hidden max-h-56 overflow-y-auto">
-            {suggestions.map((sug, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handleSelectSuggestion(sug)}
-                className="w-full text-left px-3 py-2 text-xs border-b border-zinc-100 dark:border-zinc-800/80 hover:bg-zinc-50 dark:hover:bg-zinc-900/90 flex items-center justify-between transition-smooth"
-              >
-                <div className="flex items-center space-x-2">
-                  {sug.isSaved ? (
-                    <Bookmark className="w-3.5 h-3.5 text-zinc-400" />
-                  ) : sug.hasLegalCombinations ? (
-                    <Sparkles className="w-3.5 h-3.5 text-zinc-400" />
-                  ) : null}
-                  <div>
-                    <div className="font-mono font-semibold text-zinc-900 dark:text-white">
-                      {sug.formula || sug.symbol}
-                      <span className="font-sans font-normal text-zinc-500 dark:text-zinc-400 ml-1.5">
-                        {sug.name}
-                      </span>
-                    </div>
-                    {sug.bn && (
-                      <div className="text-[10px] text-zinc-400 font-bangla">
-                        {sug.bn}
+          <div
+            role="listbox"
+            className="absolute top-full left-0 right-0 mt-1 z-30 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black shadow-lg overflow-hidden max-h-56 overflow-y-auto"
+          >
+            {suggestions.map((sug, idx) => {
+              const isHighlighted = idx === highlightedIndex;
+              return (
+                <button
+                  key={sug.candidate_id || idx}
+                  role="option"
+                  aria-selected={isHighlighted}
+                  type="button"
+                  onClick={() => handleSelectSuggestion(sug)}
+                  onMouseEnter={() => setHighlightedIndex(idx)}
+                  className={`w-full text-left px-3 py-2 text-xs border-b border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between transition-smooth ${
+                    isHighlighted
+                      ? "bg-zinc-100 dark:bg-zinc-800 font-semibold"
+                      : "hover:bg-zinc-50 dark:hover:bg-zinc-900/90"
+                  }`}
+                >
+                  <div className="flex items-center space-x-2">
+                    {sug.isSaved ? (
+                      <Bookmark className="w-3.5 h-3.5 text-zinc-400" />
+                    ) : sug.hasLegalCombinations ? (
+                      <Sparkles className="w-3.5 h-3.5 text-zinc-400" />
+                    ) : null}
+                    <div>
+                      <div className="font-mono font-semibold text-zinc-900 dark:text-white">
+                        {sug.formula || sug.symbol}
+                        <span className="font-sans font-normal text-zinc-500 dark:text-zinc-400 ml-1.5">
+                          {sug.name}
+                        </span>
                       </div>
-                    )}
+                      {sug.bn && (
+                        <div className="text-[10px] text-zinc-400 font-bangla">{sug.bn}</div>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 text-zinc-500">
-                  {sug.category}
-                </span>
-              </button>
-            ))}
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 text-zinc-500">
+                    {sug.category}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Radical / Open-Valence Notice & Legal Combinations Button */}
+      {/* Ambiguous Name Selection Candidates Panel */}
+      {showAmbiguousModal && ambiguousCandidates.length > 0 && (
+        <div className="mt-2.5 p-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/80 text-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-zinc-900 dark:text-white flex items-center space-x-1">
+              <HelpCircle className="w-3.5 h-3.5 text-amber-500" />
+              <span>Ambiguous Name: Choose Candidate</span>
+            </span>
+            <button
+              onClick={() => setShowAmbiguousModal(false)}
+              className="text-[10px] text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Multiple chemicals match &ldquo;{inputText}&rdquo;. Please pick the exact structure:
+          </p>
+          <div className="space-y-1.5 max-h-40 overflow-y-auto pt-1">
+            {ambiguousCandidates.map((cand) => (
+              <button
+                key={cand.candidate_id}
+                type="button"
+                onClick={() => handleSelectAmbiguousCandidate(cand)}
+                className="w-full text-left p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-zinc-900 dark:hover:border-white bg-white dark:bg-black transition-smooth flex items-center justify-between"
+              >
+                <div>
+                  <div className="font-semibold text-zinc-900 dark:text-white">{cand.title}</div>
+                  <div className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
+                    {cand.formula} • {cand.molecular_weight?.toFixed(2)} g/mol
+                  </div>
+                </div>
+                {cand.cid && (
+                  <span className="text-[10px] font-mono text-zinc-400">CID {cand.cid}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Radical / Open-Valence Notice & Legal Combinations */}
       {isRadicalFragment && (
         <div className="mt-2.5 p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-xs space-y-1.5">
           <div className="flex items-center justify-between">
@@ -313,10 +508,9 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
             )}
           </div>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            3D structure rendered. An open valence has 1 unpaired electron. You can explore stable, legal saturated compounds below:
+            3D structure rendered. An open valence has 1 unpaired electron. Explore stable saturated molecules below:
           </p>
 
-          {/* Legal Combinations Grid */}
           {showLegalCombinations && legalCombinations.length > 0 && (
             <div className="mt-2 grid grid-cols-2 gap-1.5 pt-1 border-t border-zinc-200 dark:border-zinc-800">
               {legalCombinations.map((comb, cIdx) => (
@@ -331,19 +525,12 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
                       {comb.formula}
                     </span>
                     {comb.bn && (
-                      <span className="text-[10px] font-bangla text-zinc-400">
-                        {comb.bn}
-                      </span>
+                      <span className="text-[10px] font-bangla text-zinc-400">{comb.bn}</span>
                     )}
                   </div>
                   <span className="text-[11px] text-zinc-600 dark:text-zinc-300 font-medium mt-0.5">
                     {comb.name}
                   </span>
-                  {comb.description && (
-                    <span className="text-[10px] text-zinc-400 line-clamp-1 mt-0.5">
-                      {comb.description}
-                    </span>
-                  )}
                 </button>
               ))}
             </div>
@@ -351,7 +538,15 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
         </div>
       )}
 
-      {/* Error & Info */}
+      {/* Warnings & Notices (e.g. Composition only / illustrative notice) */}
+      {warningMessage && (
+        <div className="mt-2 p-2 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start space-x-1.5">
+          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+          <span>{warningMessage}</span>
+        </div>
+      )}
+
+      {/* Input Error */}
       {inputError && (
         <div className="flex items-center space-x-1 text-[11px] text-zinc-600 dark:text-zinc-400 mt-1.5">
           <AlertCircle className="w-3 h-3 flex-shrink-0" />
@@ -359,17 +554,48 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
         </div>
       )}
 
-      {/* Footer Info */}
+      {/* Structure Provenance & Validation Details Footer */}
       {reactant.resolved && (
-        <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400 mt-2 pt-1 border-t border-zinc-100 dark:border-zinc-800/60 font-mono">
-          <span>{reactant.resolved.molecularWeight?.toFixed(2)} g/mol</span>
-          <button
-            onClick={copySmiles}
-            className="flex items-center space-x-1 hover:text-zinc-900 dark:hover:text-white transition-smooth"
-          >
-            {copied ? <Check className="w-3 h-3 text-zinc-900 dark:text-white" /> : <Copy className="w-3 h-3" />}
-            <span>{copied ? t.copied : t.copySmiles}</span>
-          </button>
+        <div className="mt-2 pt-1.5 border-t border-zinc-100 dark:border-zinc-800/60 text-[11px] text-zinc-500 dark:text-zinc-400 space-y-1 font-mono">
+          <div className="flex items-center justify-between">
+            <span>{reactant.resolved.molecularWeight?.toFixed(2)} g/mol</span>
+            <button
+              onClick={copySmiles}
+              className="flex items-center space-x-1 hover:text-zinc-900 dark:hover:text-white transition-smooth"
+            >
+              {copied ? <Check className="w-3 h-3 text-zinc-900 dark:text-white" /> : <Copy className="w-3 h-3" />}
+              <span>{copied ? t.copied : t.copySmiles}</span>
+            </button>
+          </div>
+
+          {/* Scientific Provenance Tag */}
+          {provenance && (
+            <div className="flex items-center justify-between pt-0.5 text-[10px]">
+              <span className="flex items-center space-x-1">
+                <span className="font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+                  {provenance.source}
+                </span>
+                {provenance.force_field && (
+                  <span className="text-zinc-400">({provenance.force_field})</span>
+                )}
+                {provenance.calculator && (
+                  <span className="text-zinc-400">[{provenance.calculator}]</span>
+                )}
+              </span>
+
+              {provenance.source_record_url && (
+                <a
+                  href={provenance.source_record_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center space-x-0.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-white underline"
+                >
+                  <span>PubChem 3D</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

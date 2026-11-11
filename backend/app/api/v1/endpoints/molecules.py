@@ -36,13 +36,17 @@ router = APIRouter()
 @router.get("/search")
 async def search_molecules(q: str = ""):
     """Instant autocompletion search across elements, inorganic formulas, and organic molecules."""
-    return search_molecule_suggestions(q)
+    return await search_molecule_suggestions(q)
 
 
 @router.post("/resolve", response_model=ResolveResponse)
 async def resolve_molecule(request: ResolveRequest):
-    """Resolve a chemical by name, formula, or SMILES."""
-    return await resolve_compound(request.query, request.queryType)
+    """Resolve a chemical by name, formula, or SMILES with multi-provider 3D generation."""
+    return await resolve_compound(
+        query=request.query,
+        query_type=request.queryType,
+        selected_candidate_id=request.selectedCandidateId,
+    )
 
 
 @router.post("/validate", response_model=ValidateResponse)
@@ -53,33 +57,32 @@ async def validate_smiles(request: ValidateRequest):
 
 @router.post("/conformers", response_model=ConformerResponse)
 async def generate_conformer(request: ConformerRequest):
-    """Generate energy-minimized 3D conformer coordinates."""
-    val = validate_and_parse_smiles(request.smiles)
-    if not val.valid or not val.canonicalSmiles:
+    """Generate energy-minimized 3D conformer coordinates using Conformer Provider Registry."""
+    from app.services.conformer_providers.registry import conformer_registry
+
+    conf_res = await conformer_registry.generate_conformer(request)
+    if not conf_res.success or not conf_res.structure:
         raise HTTPException(
             status_code=400,
-            detail=val.errorMessage or "Invalid SMILES structure.",
+            detail=conf_res.error or "3D conformer generation failed.",
         )
 
-    try:
-        struct = generate_3d_structure_from_smiles(
-            val.canonicalSmiles,
-            add_hs=request.addHs,
-            optimize=request.optimize,
-            seed=request.randomSeed,
-        )
-        return ConformerResponse(
-            smiles=request.smiles,
-            canonicalSmiles=val.canonicalSmiles,
-            formula=val.formula or struct.formula or "",
-            molecularWeight=val.molecularWeight or struct.molecularWeight or 0.0,
-            structure=struct,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"3D conformer generation failed: {str(exc)}",
-        )
+    struct = conf_res.structure
+    return ConformerResponse(
+        smiles=request.smiles or struct.canonicalSmiles or "",
+        canonicalSmiles=struct.canonicalSmiles or request.smiles or "",
+        formula=struct.formula or "",
+        molecularWeight=struct.molecularWeight or 0.0,
+        provider=conf_res.provider,
+        structure=struct,
+    )
+
+
+@router.get("/providers/capabilities")
+async def get_providers_capabilities():
+    """Return available 3D conformer and structure calculation providers and capabilities."""
+    from app.services.conformer_providers.registry import conformer_registry
+    return await conformer_registry.get_capabilities()
 
 
 @router.post("/import", response_model=MolecularStructurePayload)

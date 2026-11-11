@@ -1,7 +1,42 @@
-"""Molecular schema definitions."""
+"""Comprehensive molecular schemas with full provenance, validation, and multi-candidate ambiguity."""
 
 from typing import List, Optional, Literal, Dict, Any
 from pydantic import BaseModel, Field
+
+
+# -----------------------------------------------------------------------------
+# Input & Identity Classification
+# -----------------------------------------------------------------------------
+
+InputType = Literal[
+    "chemical_name",
+    "molecular_formula",
+    "smiles",
+    "inchi",
+    "pubchem_cid",
+    "structure_file",
+    "unknown",
+]
+
+
+class InputClassification(BaseModel):
+    raw_query: str
+    normalized_query: str
+    input_type: InputType
+
+
+class CandidateMatch(BaseModel):
+    candidate_id: str
+    title: str
+    formula: Optional[str] = None
+    molecular_weight: Optional[float] = None
+    smiles: Optional[str] = None
+    cid: Optional[int] = None
+    inchikey: Optional[str] = None
+    source: str = "pubchem"
+    match_type: Literal["exact", "synonym", "formula", "radical", "cluster", "saved"] = "exact"
+    description: Optional[str] = None
+    bn: Optional[str] = None
 
 
 class ResolvedMolecule(BaseModel):
@@ -14,16 +49,51 @@ class ResolvedMolecule(BaseModel):
     iupacName: Optional[str] = None
     source: Optional[str] = "rdkit"
     sourceId: Optional[str] = None
+    cid: Optional[int] = None
 
 
-class MolecularInput(BaseModel):
-    inputId: str
-    role: Literal["reactant", "catalyst", "solvent", "reagent"] = "reactant"
-    displayName: Optional[str] = None
-    inputType: Literal["smiles", "name", "molfile", "sdf", "inchi"] = "smiles"
-    inputValue: str
-    coefficient: int = 1
-    resolved: Optional[ResolvedMolecule] = None
+# -----------------------------------------------------------------------------
+# 3D Structure & Provenance
+# -----------------------------------------------------------------------------
+
+GeometryStatus = Literal[
+    "database_computed_3d",
+    "locally_generated_conformer",
+    "calculator_optimized_geometry",
+    "unoptimized_initial_geometry",
+    "illustrative_only",
+]
+
+
+class StructureProvenance(BaseModel):
+    source: Literal[
+        "pubchem",
+        "openbabel",
+        "rdkit",
+        "ase",
+        "ai_conformer",
+        "model_api",
+        "saved_store",
+        "user_upload",
+        "demo",
+    ]
+    toolVersion: Optional[str] = None
+    createdAt: str
+    method: Optional[str] = None
+    software: Optional[str] = None
+    force_field: Optional[str] = None
+    calculator: Optional[str] = None
+    optimization_status: Optional[str] = "not_asserted"
+    geometry_status: GeometryStatus = "locally_generated_conformer"
+    source_record_url: Optional[str] = None
+    source_record_id: Optional[str] = None
+
+
+class ValidationMetadata(BaseModel):
+    identity_resolved: bool = True
+    coordinates_finite: bool = True
+    stereochemistry_checked: bool = True
+    warnings: List[str] = Field(default_factory=list)
 
 
 class AtomRecord(BaseModel):
@@ -42,16 +112,9 @@ class BondRecord(BaseModel):
     bondId: str
     atomId1: str
     atomId2: str
-    order: float = 1.0  # 1.0, 1.5 (aromatic), 2.0, 3.0
+    order: float = 1.0  # 1.0, 1.5, 2.0, 3.0
     aromatic: bool = False
     stereo: Optional[str] = None
-
-
-class StructureProvenance(BaseModel):
-    source: Literal["rdkit", "pubchem", "model_api", "user_upload", "demo"]
-    toolVersion: Optional[str] = "2026.9.1"
-    createdAt: str
-    method: Optional[str] = "ETKDGv3 + UFF"
 
 
 class MolecularStructurePayload(BaseModel):
@@ -59,17 +122,54 @@ class MolecularStructurePayload(BaseModel):
     format: Literal["json-atoms-bonds", "sdf", "mol", "xyz", "pdb"] = "json-atoms-bonds"
     atoms: List[AtomRecord] = Field(default_factory=list)
     bonds: List[BondRecord] = Field(default_factory=list)
-    content: Optional[str] = None  # Raw SDF / MOL / PDB text if applicable
+    content: Optional[str] = None
     canonicalSmiles: Optional[str] = None
     formula: Optional[str] = None
     charge: int = 0
     molecularWeight: Optional[float] = None
     coordinateUnits: Literal["angstrom"] = "angstrom"
     provenance: StructureProvenance
+    validation: Optional[ValidationMetadata] = None
+    limitations: List[str] = Field(default_factory=list)
+
+
+# -----------------------------------------------------------------------------
+# Resolution & Conformer Requests/Responses
+# -----------------------------------------------------------------------------
+
+ResolutionStatus = Literal[
+    "resolved",
+    "ambiguous",
+    "not_found",
+    "unsupported_chemistry",
+    "provider_unavailable",
+    "invalid_input",
+]
+
+
+class ResolveRequest(BaseModel):
+    query: str
+    queryType: Literal["auto", "smiles", "name", "inchi", "cid"] = "auto"
+    selectedCandidateId: Optional[str] = None
+
+
+class ResolveResponse(BaseModel):
+    found: bool
+    status: ResolutionStatus = "resolved"
+    query: str
+    input_classification: Optional[InputClassification] = None
+    resolved: Optional[ResolvedMolecule] = None
+    structure: Optional[MolecularStructurePayload] = None
+    candidates: List[CandidateMatch] = Field(default_factory=list)
+    message: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
 
 
 class ConformerRequest(BaseModel):
-    smiles: str
+    smiles: Optional[str] = None
+    cid: Optional[int] = None
+    formula: Optional[str] = None
+    preferredProvider: Optional[Literal["auto", "pubchem", "openbabel", "rdkit", "ase", "ai"]] = "auto"
     addHs: bool = False
     optimize: bool = True
     randomSeed: int = 42
@@ -80,20 +180,20 @@ class ConformerResponse(BaseModel):
     canonicalSmiles: str
     formula: str
     molecularWeight: float
+    provider: str
     structure: MolecularStructurePayload
 
 
-class ResolveRequest(BaseModel):
-    query: str
-    queryType: Literal["auto", "smiles", "name", "inchi"] = "auto"
-
-
-class ResolveResponse(BaseModel):
-    found: bool
-    query: str
+class MolecularInput(BaseModel):
+    inputId: str
+    role: Literal["reactant", "catalyst", "solvent", "reagent"] = "reactant"
+    displayName: Optional[str] = None
+    inputType: Literal["smiles", "name", "molfile", "sdf", "inchi"] = "smiles"
+    inputValue: str
+    coefficient: int = 1
     resolved: Optional[ResolvedMolecule] = None
     structure: Optional[MolecularStructurePayload] = None
-    message: Optional[str] = None
+    isValid: Optional[bool] = False
 
 
 class ValidateRequest(BaseModel):
@@ -134,4 +234,3 @@ class LegalCombination(BaseModel):
     smiles: str
     bn: Optional[str] = None
     description: Optional[str] = None
-

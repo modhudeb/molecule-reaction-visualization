@@ -33,7 +33,24 @@
 - Node.js 18+ and npm
 - Python 3.12+
 
-### 1. Start the Backend
+### One-Command Startup (Recommended)
+
+Run the single root script to start both the FastAPI backend and Vite frontend with automatic port checks and graceful shutdown on `Ctrl+C`:
+
+```bash
+./start.sh
+```
+
+- **Frontend**: [http://127.0.0.1:5173](http://127.0.0.1:5173)
+- **Backend API**: [http://127.0.0.1:8000](http://127.0.0.1:8000)
+- **Interactive OpenAPI Docs**: [http://127.0.0.1:8000/api/v1/docs](http://127.0.0.1:8000/api/v1/docs)
+- **Health check**: [http://127.0.0.1:8000/api/v1/health](http://127.0.0.1:8000/api/v1/health)
+
+---
+
+### Manual Step-by-Step Startup
+
+#### 1. Start the Backend
 
 ```bash
 cd backend

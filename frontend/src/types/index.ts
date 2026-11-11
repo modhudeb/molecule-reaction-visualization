@@ -19,11 +19,66 @@ export interface BondRecord {
   stereo?: string;
 }
 
+export interface CandidateMatch {
+  candidate_id: string;
+  title: string;
+  formula?: string;
+  molecular_weight?: number;
+  smiles?: string;
+  cid?: number;
+  inchikey?: string;
+  source: string;
+  match_type: "exact" | "synonym" | "formula" | "radical" | "cluster" | "saved";
+  description?: string;
+  bn?: string;
+}
+
+export interface InputClassification {
+  raw_query: string;
+  normalized_query: string;
+  input_type:
+    | "chemical_name"
+    | "molecular_formula"
+    | "smiles"
+    | "inchi"
+    | "pubchem_cid"
+    | "structure_file"
+    | "unknown";
+}
+
+export interface ValidationMetadata {
+  identity_resolved: boolean;
+  coordinates_finite: boolean;
+  stereochemistry_checked: boolean;
+  warnings: string[];
+}
+
 export interface StructureProvenance {
-  source: "rdkit" | "pubchem" | "model_api" | "user_upload" | "demo";
+  source:
+    | "pubchem"
+    | "openbabel"
+    | "rdkit"
+    | "ase"
+    | "ai_conformer"
+    | "model_api"
+    | "saved_store"
+    | "user_upload"
+    | "demo";
   toolVersion?: string;
   createdAt: string;
   method?: string;
+  software?: string;
+  force_field?: string;
+  calculator?: string;
+  optimization_status?: string;
+  geometry_status?:
+    | "database_computed_3d"
+    | "locally_generated_conformer"
+    | "calculator_optimized_geometry"
+    | "unoptimized_initial_geometry"
+    | "illustrative_only";
+  source_record_url?: string;
+  source_record_id?: string;
 }
 
 export interface MolecularStructurePayload {
@@ -38,6 +93,8 @@ export interface MolecularStructurePayload {
   molecularWeight?: number;
   coordinateUnits?: "angstrom";
   provenance: StructureProvenance;
+  validation?: ValidationMetadata;
+  limitations?: string[];
 }
 
 export interface ResolvedMolecule {
@@ -50,6 +107,7 @@ export interface ResolvedMolecule {
   iupacName?: string;
   source?: string;
   sourceId?: string;
+  cid?: number;
 }
 
 export interface MolecularInput {
@@ -207,10 +265,20 @@ export interface ConformerResponse {
 
 export interface ResolveResponse {
   found: boolean;
+  status:
+    | "resolved"
+    | "ambiguous"
+    | "not_found"
+    | "unsupported_chemistry"
+    | "provider_unavailable"
+    | "invalid_input";
   query: string;
+  input_classification?: InputClassification;
   resolved?: ResolvedMolecule;
   structure?: MolecularStructurePayload;
+  candidates?: CandidateMatch[];
   message?: string;
+  warnings?: string[];
 }
 
 export interface ValidateResponse {

@@ -45,21 +45,30 @@ class ApiService {
     }
   }
 
-  async searchMolecules(query: string): Promise<any[]> {
+  async searchMolecules(query: string, signal?: AbortSignal): Promise<any[]> {
     try {
-      const res = await fetch(`${API_BASE}/molecules/search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`${API_BASE}/molecules/search?q=${encodeURIComponent(query)}`, {
+        signal,
+      });
       if (!res.ok) return [];
       return await res.json();
-    } catch {
+    } catch (err: any) {
+      if (err.name === "AbortError") throw err;
       return [];
     }
   }
 
-  async resolveMolecule(query: string, queryType: string = "auto"): Promise<ResolveResponse> {
+  async resolveMolecule(
+    query: string,
+    queryType: string = "auto",
+    selectedCandidateId?: string,
+    signal?: AbortSignal
+  ): Promise<ResolveResponse> {
     const res = await fetch(`${API_BASE}/molecules/resolve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, queryType }),
+      body: JSON.stringify({ query, queryType, selectedCandidateId }),
+      signal,
     });
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
