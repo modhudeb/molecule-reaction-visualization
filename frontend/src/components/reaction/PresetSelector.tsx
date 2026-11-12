@@ -7,7 +7,14 @@ export interface PresetReaction {
   name: string;
   nameBn: string;
   equation: string;
-  reactants: Array<{ name: string; smiles: string; role: "reactant" | "reagent" }>;
+  reactants: Array<{
+    name: string;
+    smiles: string;
+    formula?: string;
+    cid?: number;
+    candidate_id?: string;
+    role: "reactant" | "reagent";
+  }>;
   conditions: ReactionConditions;
 }
 
@@ -18,8 +25,22 @@ export const PRESET_REACTIONS: PresetReaction[] = [
     nameBn: "ডিলস-অল্ডার সংযোজন",
     equation: "C₅H₆ + C₄H₂O₃ → C₉H₈O₃",
     reactants: [
-      { name: "Cyclopentadiene", smiles: "C1=CCC=C1", role: "reactant" },
-      { name: "Maleic Anhydride", smiles: "O=C1C=CC(=O)O1", role: "reactant" },
+      {
+        name: "Cyclopentadiene",
+        smiles: "C1=CCC=C1",
+        formula: "C5H6",
+        cid: 7612,
+        candidate_id: "pubchem-7612",
+        role: "reactant",
+      },
+      {
+        name: "Maleic Anhydride",
+        smiles: "O=C1C=CC(=O)O1",
+        formula: "C4H2O3",
+        cid: 7923,
+        candidate_id: "pubchem-7923",
+        role: "reactant",
+      },
     ],
     conditions: {
       temperature: { value: 25, unit: "C" },
@@ -34,8 +55,22 @@ export const PRESET_REACTIONS: PresetReaction[] = [
     nameBn: "ফিশার এস্টারিফিকেশন",
     equation: "CH₃COOH + C₂H₅OH ⇌ CH₃COOC₂H₅ + H₂O",
     reactants: [
-      { name: "Acetic Acid", smiles: "CC(=O)O", role: "reactant" },
-      { name: "Ethanol", smiles: "CCO", role: "reactant" },
+      {
+        name: "Acetic Acid",
+        smiles: "CC(=O)O",
+        formula: "C2H4O2",
+        cid: 176,
+        candidate_id: "pubchem-176",
+        role: "reactant",
+      },
+      {
+        name: "Ethanol",
+        smiles: "CCO",
+        formula: "C2H6O",
+        cid: 702,
+        candidate_id: "pubchem-702",
+        role: "reactant",
+      },
     ],
     conditions: {
       temperature: { value: 70, unit: "C" },
@@ -49,8 +84,22 @@ export const PRESET_REACTIONS: PresetReaction[] = [
     nameBn: "এসএন২ প্রতিস্থাপন",
     equation: "CH₃Br + OH⁻ → CH₃OH + Br⁻",
     reactants: [
-      { name: "Bromomethane", smiles: "CBr", role: "reactant" },
-      { name: "Hydroxide", smiles: "[OH-]", role: "reactant" },
+      {
+        name: "Bromomethane",
+        smiles: "CBr",
+        formula: "CH3Br",
+        cid: 6323,
+        candidate_id: "pubchem-6323",
+        role: "reactant",
+      },
+      {
+        name: "Hydroxide",
+        smiles: "[OH-]",
+        formula: "HO-",
+        cid: 961,
+        candidate_id: "pubchem-961",
+        role: "reactant",
+      },
     ],
     conditions: {
       temperature: { value: 20, unit: "C" },

@@ -62,6 +62,7 @@ GeometryStatus = Literal[
     "calculator_optimized_geometry",
     "unoptimized_initial_geometry",
     "illustrative_only",
+    "2d_depicted",
 ]
 
 
@@ -128,6 +129,8 @@ class MolecularStructurePayload(BaseModel):
     charge: int = 0
     molecularWeight: Optional[float] = None
     coordinateUnits: Literal["angstrom"] = "angstrom"
+    is2dOnly: bool = False
+    svg2d: Optional[str] = None
     provenance: StructureProvenance
     validation: Optional[ValidationMetadata] = None
     limitations: List[str] = Field(default_factory=list)
@@ -149,7 +152,7 @@ ResolutionStatus = Literal[
 
 class ResolveRequest(BaseModel):
     query: str
-    queryType: Literal["auto", "smiles", "name", "inchi", "cid"] = "auto"
+    queryType: Literal["auto", "smiles", "name", "inchi", "cid", "formula"] = "auto"
     selectedCandidateId: Optional[str] = None
 
 

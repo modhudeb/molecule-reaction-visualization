@@ -18,6 +18,7 @@ from app.schemas.molecular import (
 from app.services.chemistry.rdkit_engine import (
     validate_and_parse_smiles,
     generate_3d_structure_from_smiles,
+    generate_2d_depiction_svg,
     structure_to_xyz,
 )
 from app.services.molecule_lookup.pubchem_client import (
@@ -28,9 +29,25 @@ from app.services.molecule_lookup.pubchem_client import (
 from app.services.molecule_lookup.saved_store import (
     save_structure_entry,
     get_all_saved,
+    clear_all_saved,
+    delete_saved_entry,
 )
 
 router = APIRouter()
+
+
+@router.get("/depict2d")
+async def depict_2d(smiles: str = ""):
+    """Generate high-quality 2D chemical structural diagram SVG using RDKit."""
+    if not smiles.strip():
+        raise HTTPException(status_code=400, detail="SMILES string cannot be empty.")
+    try:
+        svg = generate_2d_depiction_svg(smiles.strip())
+        if not svg:
+            raise ValueError("Could not parse or depict molecule.")
+        return {"format": "svg", "svg": svg, "smiles": smiles.strip()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"2D depiction failed: {str(exc)}")
 
 
 @router.get("/search")
@@ -138,4 +155,20 @@ async def save_compound(request: SaveCompoundRequest):
 async def list_saved_compounds():
     """List all persistent saved compounds and equations."""
     return get_all_saved()
+
+
+@router.delete("/saved")
+async def clear_all_saved_compounds_endpoint():
+    """Clear all persistent saved compounds for a fresh start."""
+    clear_all_saved()
+    return {"success": True, "message": "All saved compounds have been cleared."}
+
+
+@router.delete("/saved/{entry_id}")
+async def delete_saved_compound_endpoint(entry_id: str):
+    """Delete a specific saved compound by ID."""
+    deleted = delete_saved_entry(entry_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Saved compound '{entry_id}' not found.")
+    return {"success": True, "message": f"Saved compound '{entry_id}' deleted."}
 

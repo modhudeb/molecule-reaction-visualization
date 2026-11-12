@@ -76,10 +76,22 @@ export interface StructureProvenance {
     | "locally_generated_conformer"
     | "calculator_optimized_geometry"
     | "unoptimized_initial_geometry"
-    | "illustrative_only";
+    | "illustrative_only"
+    | "2d_depicted";
   source_record_url?: string;
   source_record_id?: string;
 }
+
+export type StructureAvailabilityStatus =
+  | "loading"
+  | "3d_available"
+  | "3d_generated"
+  | "2d_available"
+  | "generation_failed"
+  | "identity_unresolved"
+  | "unsupported";
+
+export type RepresentationMode = "ball-and-stick" | "stick" | "wireframe" | "2d-structure";
 
 export interface MolecularStructurePayload {
   structureId: string;
@@ -92,6 +104,8 @@ export interface MolecularStructurePayload {
   charge?: number;
   molecularWeight?: number;
   coordinateUnits?: "angstrom";
+  is2dOnly?: boolean;
+  svg2d?: string;
   provenance: StructureProvenance;
   validation?: ValidationMetadata;
   limitations?: string[];

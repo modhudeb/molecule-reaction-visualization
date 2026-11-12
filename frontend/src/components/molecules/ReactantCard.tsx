@@ -19,6 +19,15 @@ import { MolecularInput, LegalCombination, CandidateMatch, ResolveResponse } fro
 import { api } from "../../services/api";
 import { Language, translations } from "../../lib/i18n";
 
+type ResolutionStatus =
+  | "idle"
+  | "typing"
+  | "resolving"
+  | "resolved"
+  | "ambiguous"
+  | "invalid"
+  | "failed";
+
 interface ReactantCardProps {
   reactant: MolecularInput;
   index: number;
@@ -40,8 +49,13 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
   onOpenSketcher,
   lang,
 }) => {
-  // Input & Resolution state
-  const [inputText, setInputText] = useState(reactant.inputValue);
+  // 1. rawInput: Original user-entered text (NEVER overwritten by canonical SMILES)
+  const [rawInput, setRawInput] = useState<string>(reactant.inputValue || "");
+  // 2. inputType: Detected input type
+  const [detectedInputType, setDetectedInputType] = useState<string>("auto");
+  // 8. resolutionStatus: idle, typing, resolving, resolved, ambiguous, invalid, failed
+  const [resolutionStatus, setResolutionStatus] = useState<ResolutionStatus>("idle");
+
   const [isResolving, setIsResolving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [inputError, setInputError] = useState<string | null>(null);
@@ -69,12 +83,21 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
 
   const t = translations[lang];
 
-  // Sync internal inputText if reactant.inputValue is updated externally (e.g. from Preset or Sketcher)
+  // Sync internal rawInput and status if reactant props are updated externally (e.g. from Preset or Sketcher)
   useEffect(() => {
-    if (reactant.inputValue !== inputText && reactant.isValid) {
-      setInputText(reactant.inputValue);
+    if (reactant.inputValue !== undefined && reactant.inputValue !== rawInput) {
+      setRawInput(reactant.inputValue);
     }
-  }, [reactant.inputValue, reactant.isValid]);
+    if (reactant.structure || reactant.resolved) {
+      setResolutionStatus("resolved");
+      setIsResolving(false);
+      setInputError(null);
+    } else if (!reactant.inputValue) {
+      setResolutionStatus("idle");
+      setIsResolving(false);
+      setInputError(null);
+    }
+  }, [reactant.inputValue, reactant.structure, reactant.resolved]);
 
   // Click outside listener for suggestions dropdown
   useEffect(() => {
@@ -97,7 +120,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
 
   // Centralized resolution function tied to exact request sequence ID
   const executeResolve = useCallback(
-    async (queryToResolve: string, candidateId?: string) => {
+    async (queryToResolve: string, candidateId?: string, suggestionItem?: any) => {
       const trimmed = queryToResolve.trim();
       if (!trimmed) return;
 
@@ -112,6 +135,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
       const currentReqId = ++requestIdRef.current;
 
       setIsResolving(true);
+      setResolutionStatus("resolving");
       setInputError(null);
       setWarningMessage(null);
       setShowSuggestions(false);
@@ -130,8 +154,13 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
           return;
         }
 
+        if (res.input_classification?.input_type) {
+          setDetectedInputType(res.input_classification.input_type);
+        }
+
         // Case 1: Ambiguous query with multiple candidates
         if (res.status === "ambiguous" && res.candidates && res.candidates.length > 0) {
+          setResolutionStatus("ambiguous");
           setAmbiguousCandidates(res.candidates);
           setShowAmbiguousModal(true);
           setInputError(res.message || "Multiple chemical matches found. Please choose.");
@@ -140,6 +169,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
 
         // Case 2: Successfully resolved molecule
         if (res.found && res.resolved) {
+          setResolutionStatus("resolved");
           setShowAmbiguousModal(false);
           const formula = res.resolved.molecularFormula?.toUpperCase() || "";
           const isRad =
@@ -163,33 +193,39 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
             setWarningMessage(res.warnings[0]);
           }
 
-          const resolvedValue = res.resolved.canonicalSmiles || trimmed;
-          setInputText(resolvedValue);
+          // STRICT REQUIREMENT: The input field continues displaying exactly what the user typed (or selected label)
+          // NEVER overwrite with canonical SMILES (e.g. CH4 stays CH4, not C; H2O stays H2O, not O)
+          const effectiveInput = queryToResolve.trim();
+          setRawInput(effectiveInput);
 
           onUpdate({
             ...reactant,
-            inputValue: resolvedValue,
-            displayName: res.resolved.iupacName || reactant.displayName || trimmed,
+            inputValue: effectiveInput,
+            displayName: res.resolved.iupacName || reactant.displayName || effectiveInput,
             resolved: res.resolved,
             structure: res.structure || reactant.structure,
             isValid: true,
           });
         } else {
-          // Fallback to local SMILES validation
+          // Check if valid local SMILES (e.g. CCO, C1CCCCC1)
           const valRes = await api.validateSmiles(trimmed);
           if (currentReqId !== requestIdRef.current) return;
 
-          if (valRes.valid && valRes.canonicalSmiles) {
+          if (valRes.valid && valRes.canonicalSmiles && trimmed.length > 1) {
             const conf = await api.generateConformer(valRes.canonicalSmiles);
             if (currentReqId !== requestIdRef.current) return;
 
+            setResolutionStatus("resolved");
             setIsRadicalFragment(false);
             setLegalCombinations([]);
-            setInputText(valRes.canonicalSmiles);
+
+            const effectiveInput = queryToResolve.trim();
+            setRawInput(effectiveInput);
 
             onUpdate({
               ...reactant,
-              inputValue: valRes.canonicalSmiles,
+              inputValue: effectiveInput,
+              displayName: res.resolved?.iupacName || effectiveInput,
               resolved: {
                 canonicalSmiles: valRes.canonicalSmiles,
                 molecularFormula: valRes.formula,
@@ -200,13 +236,17 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
               isValid: true,
             });
           } else {
-            setInputError(valRes.errorMessage || res.message || "Chemical not recognized.");
+            // Scenario A: Invalid chemical input (e.g. FL5 while Methane is active)
+            // Show error, mark status failed, and DO NOT replace the previously confirmed reactant or 3D viewer!
+            setResolutionStatus("failed");
+            setInputError(res.message || valRes.errorMessage || "Chemical not found or invalid formula.");
           }
         }
       } catch (err: any) {
         if (err.name === "AbortError") return;
         if (currentReqId === requestIdRef.current) {
-          setInputError(err.message || "Resolution error.");
+          setResolutionStatus("failed");
+          setInputError(err.message || "Chemical not found or invalid formula.");
         }
       } finally {
         if (currentReqId === requestIdRef.current) {
@@ -219,7 +259,8 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
 
   // Handle typing in input with debounced autocompletion
   const handleInputChange = (val: string) => {
-    setInputText(val);
+    setRawInput(val);
+    setResolutionStatus("typing");
     setInputError(null);
     setWarningMessage(null);
     setHighlightedIndex(-1);
@@ -246,7 +287,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
 
   // Keyboard navigation & Enter handler: strictly prevents selecting stale candidates
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // 1. Ignore if IME composition is active (e.g. Bengali / Asian languages)
+    // Ignore if IME composition is active (e.g. Bengali / Asian languages)
     if (e.nativeEvent.isComposing) {
       return;
     }
@@ -273,32 +314,36 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
       // If a candidate is highlighted in the dropdown, select that candidate
       if (showSuggestions && highlightedIndex >= 0 && highlightedIndex < suggestions.length) {
         const item = suggestions[highlightedIndex];
-        const val = item.smiles || item.formula || item.symbol || item.id;
-        executeResolve(val, item.candidate_id);
+        const val = item.name || item.formula || item.symbol || item.id;
+        setRawInput(val);
+        executeResolve(val, item.candidate_id || (item.pubchemCID ? `pubchem-${item.pubchemCID}` : undefined), item);
       } else {
-        // Otherwise, resolve the exact current input text (never an old stale candidate!)
-        executeResolve(inputText);
+        // Otherwise, resolve the exact current rawInput text
+        executeResolve(rawInput);
       }
     }
   };
 
   const handleSelectSuggestion = (sug: any) => {
-    const val = sug.smiles || sug.formula || sug.symbol || sug.id;
-    executeResolve(val, sug.candidate_id);
+    const val = sug.name || sug.formula || sug.symbol || sug.id;
+    setRawInput(val);
+    executeResolve(val, sug.candidate_id || (sug.pubchemCID ? `pubchem-${sug.pubchemCID}` : undefined), sug);
   };
 
   const handleSelectAmbiguousCandidate = (candidate: CandidateMatch) => {
     setShowAmbiguousModal(false);
-    executeResolve(candidate.title || candidate.smiles || inputText, candidate.candidate_id);
+    executeResolve(rawInput, candidate.candidate_id);
   };
 
   const handleSelectLegalCombination = (comb: LegalCombination) => {
-    executeResolve(comb.formula || comb.smiles);
+    const val = comb.formula || comb.name || comb.smiles;
+    setRawInput(val);
+    executeResolve(val);
     setShowLegalCombinations(false);
   };
 
   const copySmiles = () => {
-    const textToCopy = reactant.resolved?.canonicalSmiles || inputText;
+    const textToCopy = reactant.resolved?.canonicalSmiles || rawInput;
     navigator.clipboard.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
@@ -371,7 +416,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
           <input
             type="text"
             data-testid="reactant-input"
-            value={inputText}
+            value={rawInput}
             placeholder="e.g. Aspirin, CuSO4, He, Fe2O3, CCO, Zn3..."
             onChange={(e) => handleInputChange(e.target.value)}
             onFocus={() => {
@@ -382,8 +427,8 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
           />
 
           <button
-            onClick={() => executeResolve(inputText)}
-            disabled={isResolving || !inputText.trim()}
+            onClick={() => executeResolve(rawInput)}
+            disabled={isResolving || !rawInput.trim()}
             title="Search / Resolve"
             className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-700 dark:text-white disabled:opacity-40 transition-smooth border border-zinc-200 dark:border-zinc-800 flex items-center justify-center"
           >
@@ -461,7 +506,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
             </button>
           </div>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            Multiple chemicals match &ldquo;{inputText}&rdquo;. Please pick the exact structure:
+            Multiple chemicals match &ldquo;{rawInput}&rdquo;. Please pick the exact structure:
           </p>
           <div className="space-y-1.5 max-h-40 overflow-y-auto pt-1">
             {ambiguousCandidates.map((cand) => (

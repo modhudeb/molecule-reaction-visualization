@@ -52,19 +52,38 @@ def save_structure_entry(
     return entry
 
 
+def clear_all_saved() -> None:
+    """Clear all persistent saved compounds for a fresh start."""
+    _ensure_data_dir()
+    with open(SAVED_FILE, "w", encoding="utf-8") as f:
+        json.dump([], f, indent=2)
+
+
+def delete_saved_entry(entry_id: str) -> bool:
+    """Delete a specific saved entry by its ID."""
+    _ensure_data_dir()
+    items = get_all_saved()
+    filtered = [it for it in items if it.get("id") != entry_id]
+    if len(filtered) != len(items):
+        with open(SAVED_FILE, "w", encoding="utf-8") as f:
+            json.dump(filtered, f, indent=2)
+        return True
+    return False
+
+
 def find_in_saved(query: str) -> Optional[Dict[str, Any]]:
     q = query.strip().lower()
     if not q:
         return None
     items = get_all_saved()
     for item in items:
-        # Match formula, name, SMILES, or reaction equation
+        # Match exact id, formula, name, SMILES, or exact equation
         if (
-            q == item["formula"].lower()
+            q == item["id"].lower()
+            or q == item["formula"].lower()
             or q == item["name"].lower()
             or q == item["smiles"].lower()
-            or (item.get("equation") and q in item["equation"].lower())
-            or (item.get("equation") and item["equation"].lower() in q)
+            or (item.get("equation") and q == item["equation"].lower())
         ):
             return item
     return None

@@ -77,6 +77,14 @@ class ApiService {
     return await res.json();
   }
 
+  async get2DDepiction(smiles: string): Promise<{ svg: string }> {
+    const res = await fetch(`${API_BASE}/molecules/depict2d?smiles=${encodeURIComponent(smiles)}`);
+    if (!res.ok) {
+      throw new Error("Failed to generate 2D depiction");
+    }
+    return await res.json();
+  }
+
   async validateSmiles(smiles: string): Promise<ValidateResponse> {
     const res = await fetch(`${API_BASE}/molecules/validate`, {
       method: "POST",
@@ -289,6 +297,24 @@ class ApiService {
       return await res.json();
     } catch {
       return [];
+    }
+  }
+
+  async clearSavedCompounds(): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/molecules/saved`, { method: "DELETE" });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async deleteSavedCompound(id: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/molecules/saved/${encodeURIComponent(id)}`, { method: "DELETE" });
+      return res.ok;
+    } catch {
+      return false;
     }
   }
 }

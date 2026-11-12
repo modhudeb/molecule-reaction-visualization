@@ -10,6 +10,7 @@ from app.schemas.molecular import (
     BondRecord,
     MolecularStructurePayload,
     StructureProvenance,
+    ConformerRequest,
 )
 from app.schemas.reaction import (
     ReactionSubmissionRequest,
@@ -29,6 +30,7 @@ from app.services.chemistry.rdkit_engine import (
     generate_3d_structure_from_smiles,
     validate_and_parse_smiles,
 )
+from app.services.conformer_providers.registry import conformer_registry
 
 
 class MockReactionModelProvider:
@@ -157,7 +159,7 @@ class MockReactionModelProvider:
         has_dienophile = "C4H2O3" in reactant_formulas or any(s in ("O=C1C=CC(=O)O1", "O=C1OC(=O)C=C1", "C1C=CC(=O)OC1=O") for s in reactant_smiles)
 
         if has_diene and has_dienophile:
-            return self._build_diels_alder_fixture(job_id, request.conditions)
+            return await self._build_diels_alder_fixture(job_id, request.conditions)
 
         # 2. Fischer Esterification
         # Ethanol (C2H6O, CCO) + Acetic Acid (C2H4O2, CC(=O)O)
@@ -165,23 +167,35 @@ class MockReactionModelProvider:
         has_acetic = "C2H4O2" in reactant_formulas or "CC(=O)O" in reactant_smiles
 
         if has_ethanol and has_acetic:
-            return self._build_fischer_esterification_fixture(job_id, request.conditions)
+            return await self._build_fischer_esterification_fixture(job_id, request.conditions)
 
         # 3. SN2 Nucleophilic Substitution
         # Bromomethane (CH3Br, CBr)
         has_bromomethane = "CH3Br" in reactant_formulas or any("CBr" in s for s in reactant_smiles)
         if has_bromomethane:
-            return self._build_sn2_substitution_fixture(job_id, request.conditions)
+            return await self._build_sn2_substitution_fixture(job_id, request.conditions)
 
         # 4. Fallback for custom user reactants
-        return self._build_generic_reaction(request, job_id)
+        return await self._build_generic_reaction(request, job_id)
 
     # -------------------------------------------------------------------------
     # Fixture 1: Diels-Alder Cycloaddition
     # -------------------------------------------------------------------------
-    def _build_diels_alder_fixture(self, job_id: str, conditions: ReactionConditions) -> ReactionResult:
+    async def _build_diels_alder_fixture(self, job_id: str, conditions: ReactionConditions) -> ReactionResult:
         product_smiles = "O=C1OC(=O)C2C3CC(C=C3)C12"
-        product_struct = generate_3d_structure_from_smiles(product_smiles, structure_id="prod-da-1")
+        conf_res = await conformer_registry.generate_conformer(
+            ConformerRequest(
+                cid=6433431,
+                smiles=product_smiles,
+                formula="C9H8O3",
+                optimize=True,
+            )
+        )
+        product_struct = (
+            conf_res.structure
+            if conf_res.success and conf_res.structure
+            else generate_3d_structure_from_smiles(product_smiles, structure_id="prod-da-1")
+        )
 
         # 10-frame Intrinsic Reaction Coordinate (IRC) trajectory
         # Coordinates transition from separated diene + dienophile to bicyclic adduct
@@ -333,9 +347,27 @@ class MockReactionModelProvider:
     # -------------------------------------------------------------------------
     # Fixture 2: Fischer Esterification
     # -------------------------------------------------------------------------
-    def _build_fischer_esterification_fixture(self, job_id: str, conditions: ReactionConditions) -> ReactionResult:
-        ethyl_acetate_struct = generate_3d_structure_from_smiles("CCOC(=O)C", structure_id="prod-ea-1")
-        water_struct = generate_3d_structure_from_smiles("O", structure_id="prod-w-1")
+    async def _build_fischer_esterification_fixture(self, job_id: str, conditions: ReactionConditions) -> ReactionResult:
+        import asyncio
+
+        ea_task = conformer_registry.generate_conformer(
+            ConformerRequest(cid=8857, smiles="CCOC(=O)C", formula="C4H8O2", optimize=True)
+        )
+        w_task = conformer_registry.generate_conformer(
+            ConformerRequest(cid=962, smiles="O", formula="H2O", optimize=True)
+        )
+        ea_res, w_res = await asyncio.gather(ea_task, w_task)
+
+        ethyl_acetate_struct = (
+            ea_res.structure
+            if ea_res.success and ea_res.structure
+            else generate_3d_structure_from_smiles("CCOC(=O)C", structure_id="prod-ea-1")
+        )
+        water_struct = (
+            w_res.structure
+            if w_res.success and w_res.structure
+            else generate_3d_structure_from_smiles("O", structure_id="prod-w-1")
+        )
 
         stages: List[IllustrativeStage] = [
             IllustrativeStage(
@@ -418,8 +450,15 @@ class MockReactionModelProvider:
     # -------------------------------------------------------------------------
     # Fixture 3: SN2 Nucleophilic Substitution
     # -------------------------------------------------------------------------
-    def _build_sn2_substitution_fixture(self, job_id: str, conditions: ReactionConditions) -> ReactionResult:
-        methanol_struct = generate_3d_structure_from_smiles("CO", structure_id="prod-meoh-1")
+    async def _build_sn2_substitution_fixture(self, job_id: str, conditions: ReactionConditions) -> ReactionResult:
+        m_res = await conformer_registry.generate_conformer(
+            ConformerRequest(cid=887, smiles="CO", formula="CH4O", optimize=True)
+        )
+        methanol_struct = (
+            m_res.structure
+            if m_res.success and m_res.structure
+            else generate_3d_structure_from_smiles("CO", structure_id="prod-meoh-1")
+        )
 
         # 8-frame Walden inversion trajectory
         frames: List[ReactionFrame] = []
@@ -520,7 +559,7 @@ class MockReactionModelProvider:
     # -------------------------------------------------------------------------
     # Fixture 4: Generic / Custom Reaction Fallback
     # -------------------------------------------------------------------------
-    def _build_generic_reaction(
+    async def _build_generic_reaction(
         self, request: ReactionSubmissionRequest, job_id: str
     ) -> ReactionResult:
         # Use first reactant as base product or combine them
@@ -528,7 +567,14 @@ class MockReactionModelProvider:
         s0 = r0.resolved.canonicalSmiles if r0.resolved and r0.resolved.canonicalSmiles else r0.inputValue
         val = validate_and_parse_smiles(s0)
         smiles = val.canonicalSmiles if val.valid and val.canonicalSmiles else "CCO"
-        product_struct = generate_3d_structure_from_smiles(smiles, structure_id="prod-gen-1")
+        gen_res = await conformer_registry.generate_conformer(
+            ConformerRequest(smiles=smiles, optimize=True)
+        )
+        product_struct = (
+            gen_res.structure
+            if gen_res.success and gen_res.structure
+            else generate_3d_structure_from_smiles(smiles, structure_id="prod-gen-1")
+        )
 
         applied_info, cond_metrics, effective_yield = self._evaluate_conditions(request.conditions, base_barrier=20.0, base_yield=85.0)
 

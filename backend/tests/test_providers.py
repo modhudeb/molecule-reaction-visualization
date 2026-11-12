@@ -178,9 +178,9 @@ async def test_formula_only_illustrative_provenance():
         assert res_selected.status_code == 200
         assert res_selected.json()["found"] is True
 
-        # Unindexed hypothetical formula (e.g. Sc3Y2 not in PubChem or EMT) -> illustrative cluster
+        # Unindexed hypothetical formula (e.g. Sc3Y2 not in PubChem or EMT) -> cleanly not_found, never fake Fibonacci coordinates
         res_custom = await client.post("/api/v1/molecules/resolve", json={"query": "Sc3Y2"})
         assert res_custom.status_code == 200
         custom_data = res_custom.json()
-        assert custom_data["found"] is True
-        assert custom_data["structure"]["provenance"]["geometry_status"] == "illustrative_only"
+        assert custom_data["found"] is False
+        assert custom_data["status"] == "not_found"

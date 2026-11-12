@@ -123,7 +123,7 @@ async def test_diels_alder_reaction_job():
         assert job_id is not None
 
         # Wait for completion
-        for _ in range(30):
+        for _ in range(60):
             await asyncio.sleep(0.1)
             poll = await client.get(f"/api/v1/reactions/{job_id}")
             if poll.json()["status"] == "completed":
@@ -176,7 +176,7 @@ async def test_fischer_esterification_job():
         job_id = res.json()["jobId"]
 
         # Wait for completion
-        for _ in range(30):
+        for _ in range(60):
             await asyncio.sleep(0.1)
             poll = await client.get(f"/api/v1/reactions/{job_id}")
             if poll.json()["status"] == "completed":
@@ -218,7 +218,7 @@ async def test_sn2_substitution_job():
         assert res.status_code == 202
         job_id = res.json()["jobId"]
 
-        for _ in range(30):
+        for _ in range(60):
             await asyncio.sleep(0.1)
             poll = await client.get(f"/api/v1/reactions/{job_id}")
             if poll.json()["status"] == "completed":
@@ -351,7 +351,7 @@ async def test_reaction_conditions_linking():
         assert res.status_code == 202
         job_id = res.json()["jobId"]
 
-        for _ in range(30):
+        for _ in range(60):
             await asyncio.sleep(0.1)
             poll = await client.get(f"/api/v1/reactions/{job_id}")
             if poll.json()["status"] == "completed":

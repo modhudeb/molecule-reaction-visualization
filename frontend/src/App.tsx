@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Plus,
   Play,
@@ -105,6 +105,7 @@ export function App() {
 
   // Toast notifications
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const presetRequestIdRef = useRef(0);
 
   const addToast = (type: "success" | "error" | "info", title: string, message: string) => {
     const id = Date.now().toString();
@@ -114,24 +115,9 @@ export function App() {
     }, 4000);
   };
 
-  // Initial load: capabilities & 3D conformer
-  useEffect(() => {
-    api.getCapabilities().then(setCapabilities);
-    api.resolveMolecule("C1=CCC=C1").then((res) => {
-      if (res.structure) {
-        setReactants((prev) =>
-          prev.map((r, i) =>
-            i === 0
-              ? { ...r, structure: res.structure, resolved: res.resolved, isValid: true }
-              : r
-          )
-        );
-      }
-    });
-  }, []);
-
-  // Preset Selection
+  // Preset Selection with race-condition & stale-response protection
   const handleSelectPreset = async (preset: PresetReaction) => {
+    const currentReqId = ++presetRequestIdRef.current;
     setActivePresetId(preset.id);
     setResult(null);
 
@@ -141,7 +127,9 @@ export function App() {
       displayName: pr.name,
       inputType: "smiles",
       inputValue: pr.smiles,
+      formula: pr.formula,
       coefficient: 1,
+      isValid: true,
     }));
 
     setReactants(newReactants);
@@ -150,21 +138,61 @@ export function App() {
 
     addToast("info", "Loaded Benchmark", preset.name);
 
-    for (let i = 0; i < newReactants.length; i++) {
-      try {
-        const res = await api.resolveMolecule(newReactants[i].inputValue);
-        if (res.structure) {
-          setReactants((curr) =>
-            curr.map((r, idx) =>
-              idx === i
-                ? { ...r, structure: res.structure, resolved: res.resolved, isValid: true }
-                : r
-            )
+    // Concurrently resolve each demo reactant through production API
+    await Promise.all(
+      preset.reactants.map(async (pr, idx) => {
+        try {
+          const res = await api.resolveMolecule(
+            pr.candidate_id || pr.smiles,
+            pr.candidate_id ? "pubchem_cid" : "smiles",
+            pr.candidate_id
           );
+          if (presetRequestIdRef.current !== currentReqId) return;
+
+          if (res.structure) {
+            setReactants((curr) =>
+              curr.map((r, i) =>
+                i === idx
+                  ? {
+                      ...r,
+                      structure: res.structure,
+                      resolved: res.resolved,
+                      isValid: true,
+                    }
+                  : r
+              )
+            );
+          }
+        } catch {
+          // If candidate_id fails, fallback to standard smiles resolution
+          try {
+            const fallbackRes = await api.resolveMolecule(pr.smiles, "smiles");
+            if (presetRequestIdRef.current !== currentReqId) return;
+            if (fallbackRes.structure) {
+              setReactants((curr) =>
+                curr.map((r, i) =>
+                  i === idx
+                    ? {
+                        ...r,
+                        structure: fallbackRes.structure,
+                        resolved: fallbackRes.resolved,
+                        isValid: true,
+                      }
+                    : r
+                )
+              );
+            }
+          } catch {}
         }
-      } catch {}
-    }
+      })
+    );
   };
+
+  // Initial load: capabilities & default benchmark
+  useEffect(() => {
+    api.getCapabilities().then(setCapabilities);
+    handleSelectPreset(PRESET_REACTIONS[0]);
+  }, []);
 
   // Add blank reactant
   const handleAddEmptyReactant = () => {
@@ -253,6 +281,28 @@ export function App() {
     setResult(null);
     setActiveJob(null);
     handleSelectPreset(PRESET_REACTIONS[0]);
+  };
+
+  const handleRetry3DForCurrent = async () => {
+    const current = reactants[selected3DIndex];
+    if (!current) return;
+    const target = current.resolved?.canonicalSmiles || current.inputValue;
+    if (!target) return;
+    try {
+      const res = await api.resolveMolecule(target, "auto");
+      if (res.structure) {
+        setReactants((prev) =>
+          prev.map((r, i) =>
+            i === selected3DIndex
+              ? { ...r, structure: res.structure, resolved: res.resolved }
+              : r
+          )
+        );
+        addToast("success", "3D Regenerated", `Successfully generated 3D structure for ${current.displayName || target}`);
+      }
+    } catch (e: any) {
+      addToast("error", "3D Retry Failed", e.message || "Could not generate 3D conformer");
+    }
   };
 
   const currentSelectedStructure = reactants[selected3DIndex]?.structure;
@@ -355,6 +405,7 @@ export function App() {
                   height="460px"
                   theme={theme}
                   lang={lang}
+                  onRetry3D={handleRetry3DForCurrent}
                 />
               </div>
             </section>

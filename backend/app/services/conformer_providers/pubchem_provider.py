@@ -174,6 +174,13 @@ class PubChem3DProvider:
             formula = Chem.rdMolDescriptors.CalcMolFormula(mol)
             mw = Chem.Descriptors.MolWt(mol)
 
+            svg2d = None
+            try:
+                from app.services.chemistry.rdkit_engine import generate_2d_depiction_svg
+                svg2d = generate_2d_depiction_svg(mol=mol) or generate_2d_depiction_svg(smiles=canonical_smiles)
+            except Exception:
+                pass
+
             return MolecularStructurePayload(
                 structureId=f"struct-pubchem-cid-{cid}",
                 format="sdf",
@@ -185,6 +192,7 @@ class PubChem3DProvider:
                 charge=Chem.GetFormalCharge(mol),
                 molecularWeight=round(mw, 3),
                 coordinateUnits="angstrom",
+                svg2d=svg2d,
                 provenance=StructureProvenance(
                     source="pubchem",
                     software="PubChem3D / OpenEye OMEGA (Retrieved via PUG REST)",
