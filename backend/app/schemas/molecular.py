@@ -58,6 +58,8 @@ class ResolvedMolecule(BaseModel):
 
 GeometryStatus = Literal[
     "database_computed_3d",
+    "experimental_crystal_3d",
+    "crystal_dft_3d",
     "locally_generated_conformer",
     "calculator_optimized_geometry",
     "unoptimized_initial_geometry",
@@ -69,6 +71,8 @@ GeometryStatus = Literal[
 class StructureProvenance(BaseModel):
     source: Literal[
         "pubchem",
+        "cod",
+        "materials_project",
         "openbabel",
         "rdkit",
         "ase",
@@ -76,6 +80,7 @@ class StructureProvenance(BaseModel):
         "model_api",
         "saved_store",
         "user_upload",
+        "element_reference",
         "demo",
     ]
     toolVersion: Optional[str] = None
@@ -131,6 +136,7 @@ class MolecularStructurePayload(BaseModel):
     coordinateUnits: Literal["angstrom"] = "angstrom"
     is2dOnly: bool = False
     svg2d: Optional[str] = None
+    latticeVectors: Optional[List[List[float]]] = None
     provenance: StructureProvenance
     validation: Optional[ValidationMetadata] = None
     limitations: List[str] = Field(default_factory=list)
@@ -172,7 +178,7 @@ class ConformerRequest(BaseModel):
     smiles: Optional[str] = None
     cid: Optional[int] = None
     formula: Optional[str] = None
-    preferredProvider: Optional[Literal["auto", "pubchem", "openbabel", "rdkit", "ase", "ai"]] = "auto"
+    preferredProvider: Optional[Literal["auto", "pubchem", "crystal", "openbabel", "rdkit", "ase", "ai"]] = "auto"
     addHs: bool = False
     optimize: bool = True
     randomSeed: int = 42

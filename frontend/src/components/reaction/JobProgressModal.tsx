@@ -21,18 +21,29 @@ export const JobProgressModal: React.FC<JobProgressModalProps> = ({ jobStatus, o
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const t = translations[lang];
 
+  const isActive =
+    jobStatus !== null &&
+    jobStatus.status !== "completed" &&
+    jobStatus.status !== "failed" &&
+    jobStatus.status !== "cancelled";
+
   useEffect(() => {
+    if (!isActive) {
+      setElapsedSec(0);
+      return;
+    }
+    setElapsedSec(0);
     const timer = setInterval(() => {
       setElapsedSec((prev) => parseFloat((prev + 0.1).toFixed(1)));
     }, 100);
     return () => clearInterval(timer);
-  }, []);
+  }, [isActive, jobStatus?.jobId]);
 
-  if (!jobStatus || jobStatus.status === "completed") return null;
+  if (!isActive || !jobStatus) return null;
 
   const currentStageIndex = STAGES.findIndex((s) => s.key === jobStatus.status);
   const activeIdx = currentStageIndex >= 0 ? currentStageIndex : 0;
-  const progressPct = jobStatus.progressPct || Math.min(95, (activeIdx + 1) * 20);
+  const progressPct = jobStatus.progressPct ?? Math.min(95, (activeIdx + 1) * 20);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">

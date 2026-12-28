@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 from app.core.config import settings
 from app.schemas.reaction import ProviderHealth, CapabilitiesResponse
+from app.services.conformer_providers.registry import conformer_registry
 from app.services.reaction_models import get_reaction_model_provider
 
 router = APIRouter()
@@ -20,29 +21,42 @@ async def get_health():
 
 @router.get("/capabilities", response_model=CapabilitiesResponse)
 async def get_capabilities():
-    """Expose application capabilities and configured providers."""
+    """Expose actual runtime application capabilities and configured providers."""
     provider = get_reaction_model_provider()
     p_health = await provider.health()
+    caps = await conformer_registry.get_capabilities()
+
+    any_3d = any(
+        caps.get(k, {}).get("available", False)
+        for k in ("pubchem3d", "crystal", "rdkit", "openbabel", "ase")
+    )
 
     return CapabilitiesResponse(
         version=settings.VERSION,
         modelProvider=settings.MODEL_PROVIDER,
         modelProviderStatus=p_health.status,
         features={
-            "conformerGeneration3D": True,
-            "pubchemLookup": settings.PUBCHEM_ENABLED,
-            "realtimeSSE": True,
-            "trajectoryPlayback": True,
-            "illustrativeStages": True,
+            "conformerGeneration3D": any_3d,
+            "pubchemLookup": caps.get("pubchem3d", {}).get("available", False),
+            "crystalLookup": caps.get("crystal", {}).get("available", False),
+            "openbabel": caps.get("openbabel", {}).get("available", False),
+            "ase": caps.get("ase", {}).get("available", False),
+            "realtimeSSE": p_health.status != "unavailable",
+            "trajectoryPlayback": p_health.status != "unavailable",
+            "illustrativeStages": settings.MODEL_PROVIDER == "mock",
             "sketcherIntegration": True,
             "structureExport": True,
         },
         supportedFormats=["json-atoms-bonds", "sdf", "mol", "xyz"],
-        demoReactionsAvailable=[
-            "Diels-Alder [4+2] Cycloaddition",
-            "Fischer Esterification",
-            "SN2 Nucleophilic Substitution",
-        ],
+        demoReactionsAvailable=(
+            [
+                "Diels-Alder [4+2] Cycloaddition",
+                "Fischer Esterification",
+                "SN2 Nucleophilic Substitution",
+            ]
+            if settings.MODEL_PROVIDER == "mock"
+            else []
+        ),
     )
 
 

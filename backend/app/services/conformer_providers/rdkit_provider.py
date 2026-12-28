@@ -38,9 +38,10 @@ class RDKitConformerProvider:
                 success=True,
                 structure=payload,
                 provider=self.name,
-                method="RDKit ETKDGv3 + UFF/MMFF94",
-                force_field="MMFF94 / UFF",
-                optimization_status="locally_optimized",
+                method=payload.provenance.method or "RDKit ETKDGv3",
+                force_field=payload.provenance.force_field,
+                optimization_status=payload.provenance.optimization_status or "not_asserted",
+                warnings=list(payload.validation.warnings) if payload.validation else [],
             )
         except Exception as e:
             return ConformerResult(

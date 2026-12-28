@@ -1,8 +1,12 @@
 """Molecule processing, conformer generation, and resolution endpoints."""
 
+import asyncio
+import logging
 from typing import List
-from fastapi import APIRouter, HTTPException, UploadFile, File
-from rdkit import Chem
+from fastapi import APIRouter, HTTPException, Query, UploadFile, File
+
+logger = logging.getLogger(__name__)
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 from app.schemas.molecular import (
     ResolveRequest,
@@ -17,8 +21,8 @@ from app.schemas.molecular import (
 )
 from app.services.chemistry.rdkit_engine import (
     validate_and_parse_smiles,
-    generate_3d_structure_from_smiles,
     generate_2d_depiction_svg,
+    parse_uploaded_mol_or_sdf,
     structure_to_xyz,
 )
 from app.services.molecule_lookup.pubchem_client import (
@@ -36,8 +40,15 @@ from app.services.molecule_lookup.saved_store import (
 router = APIRouter()
 
 
+@router.get("/elements")
+async def list_elements():
+    """Single-source-of-truth periodic table metadata (all 118 elements from ASE ase.data)."""
+    from app.services.chemistry.elements import ALL_ELEMENTS
+    return ALL_ELEMENTS
+
+
 @router.get("/depict2d")
-async def depict_2d(smiles: str = ""):
+def depict_2d(smiles: str = Query("", max_length=2000)):
     """Generate high-quality 2D chemical structural diagram SVG using RDKit."""
     if not smiles.strip():
         raise HTTPException(status_code=400, detail="SMILES string cannot be empty.")
@@ -46,12 +57,15 @@ async def depict_2d(smiles: str = ""):
         if not svg:
             raise ValueError("Could not parse or depict molecule.")
         return {"format": "svg", "svg": svg, "smiles": smiles.strip()}
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"2D depiction failed: {str(exc)}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Could not parse or depict the provided SMILES string.")
+    except Exception:
+        logger.exception("2D depiction failed")
+        raise HTTPException(status_code=400, detail="2D depiction failed for the provided input.")
 
 
 @router.get("/search")
-async def search_molecules(q: str = ""):
+async def search_molecules(q: str = Query("", max_length=200)):
     """Instant autocompletion search across elements, inorganic formulas, and organic molecules."""
     return await search_molecule_suggestions(q)
 
@@ -105,41 +119,36 @@ async def get_providers_capabilities():
 @router.post("/import", response_model=MolecularStructurePayload)
 async def import_structure_file(file: UploadFile = File(...)):
     """Import molecular structure from uploaded SDF or MOL file."""
-    content_bytes = await file.read()
-    if len(content_bytes) > 5 * 1024 * 1024:  # 5MB limit
-        raise HTTPException(status_code=400, detail="File size exceeds 5MB limit.")
+    content_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File size exceeds 5MB limit.")
 
     try:
-        text = content_bytes.decode("utf-8")
-        mol = Chem.MolFromMolBlock(text)
-        if mol is None:
-            raise ValueError("Could not parse MOL/SDF block.")
-
-        smiles = Chem.MolToSmiles(mol, canonical=True)
-        return generate_3d_structure_from_smiles(smiles)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Could not parse uploaded chemical structure: {str(exc)}",
-        )
+        return await asyncio.to_thread(parse_uploaded_mol_or_sdf, content_bytes, filename=file.filename)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Could not parse uploaded MOL/SDF structure file.")
+    except Exception:
+        logger.exception("Uploaded structure parse failed")
+        raise HTTPException(status_code=400, detail="Could not parse uploaded chemical structure.")
 
 
 @router.post("/export/xyz")
-async def export_xyz(payload: MolecularStructurePayload):
+def export_xyz(payload: MolecularStructurePayload):
     """Export structure payload as XYZ format text."""
     xyz_text = structure_to_xyz(payload)
     return {"format": "xyz", "content": xyz_text}
 
 
 @router.get("/legal-combinations", response_model=List[LegalCombination])
-async def get_combinations(query: str = "ch3"):
+def get_combinations(query: str = Query("ch3", max_length=100)):
     """Return verified legal saturated combinations for radicals like CH3."""
     return get_legal_combinations(query)
 
 
 @router.post("/save")
-async def save_compound(request: SaveCompoundRequest):
+def save_compound(request: SaveCompoundRequest):
     """Persist a finalized 3D compound structure and its reaction equation."""
+    from app.services.molecule_lookup.pubchem_client import invalidate_lookup_cache
     entry = save_structure_entry(
         name=request.name,
         formula=request.formula,
@@ -148,27 +157,32 @@ async def save_compound(request: SaveCompoundRequest):
         equation=request.equation,
         notes=request.notes,
     )
+    invalidate_lookup_cache()
     return {"success": True, "saved": entry}
 
 
 @router.get("/saved")
-async def list_saved_compounds():
+def list_saved_compounds():
     """List all persistent saved compounds and equations."""
     return get_all_saved()
 
 
 @router.delete("/saved")
-async def clear_all_saved_compounds_endpoint():
+def clear_all_saved_compounds_endpoint():
     """Clear all persistent saved compounds for a fresh start."""
+    from app.services.molecule_lookup.pubchem_client import invalidate_lookup_cache
     clear_all_saved()
+    invalidate_lookup_cache()
     return {"success": True, "message": "All saved compounds have been cleared."}
 
 
 @router.delete("/saved/{entry_id}")
-async def delete_saved_compound_endpoint(entry_id: str):
+def delete_saved_compound_endpoint(entry_id: str):
     """Delete a specific saved compound by ID."""
+    from app.services.molecule_lookup.pubchem_client import invalidate_lookup_cache
     deleted = delete_saved_entry(entry_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Saved compound '{entry_id}' not found.")
+    invalidate_lookup_cache()
     return {"success": True, "message": f"Saved compound '{entry_id}' deleted."}
 

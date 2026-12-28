@@ -114,7 +114,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
           <div>
             <div className="flex items-center space-x-2 mb-1.5">
               <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-white border border-zinc-200 dark:border-zinc-800">
-                Completed
+                {result.isIllustrative ? "Illustrative Fixture" : "Completed"}
               </span>
               <span className="text-[11px] font-mono text-zinc-400">
                 #{result.sourceJobId.slice(0, 8)}
@@ -169,6 +169,20 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
         )}
       </div>
 
+      {/* Illustrative / Warning Banner */}
+      {(result.isIllustrative || (result.warnings && result.warnings.length > 0)) && (
+        <div
+          data-testid="results-warning-banner"
+          className="px-4 py-2.5 rounded-xl border border-amber-300/60 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 space-y-1"
+        >
+          {result.warnings && result.warnings.length > 0 ? (
+            result.warnings.map((w, i) => <div key={i}>{w}</div>)
+          ) : (
+            <div>Illustrative reference fixture — values are not live DFT/IRC calculations.</div>
+          )}
+        </div>
+      )}
+
       {/* 2. Linked Reaction Conditions Banner */}
       {result.appliedConditions && (
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs transition-smooth">
@@ -185,11 +199,11 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
             </span>
             <span className="hidden sm:inline text-zinc-300 dark:text-zinc-700">•</span>
             <span>
-              Solvent: <strong className="text-zinc-900 dark:text-white">{result.appliedConditions.solvents.join(", ")}</strong>
+              Solvent: <strong className="text-zinc-900 dark:text-white">{Array.isArray(result.appliedConditions.solvents) && result.appliedConditions.solvents.length > 0 ? result.appliedConditions.solvents.join(", ") : "Neat"}</strong>
             </span>
             <span className="hidden sm:inline text-zinc-300 dark:text-zinc-700">•</span>
             <span>
-              Catalyst: <strong className="text-zinc-900 dark:text-white">{result.appliedConditions.catalysts.join(", ")}</strong>
+              Catalyst: <strong className="text-zinc-900 dark:text-white">{Array.isArray(result.appliedConditions.catalysts) && result.appliedConditions.catalysts.length > 0 ? result.appliedConditions.catalysts.join(", ") : "None"}</strong>
             </span>
             <span className="hidden sm:inline text-zinc-300 dark:text-zinc-700">•</span>
             <span>
@@ -197,7 +211,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
             </span>
           </div>
           <span className="text-[10px] font-mono text-zinc-500 border border-zinc-200 dark:border-zinc-800 px-2 py-0.5 rounded self-start md:self-auto">
-            Dynamic Kinetics Coupled
+            {result.isIllustrative ? "Illustrative Model" : "Conditions Applied"}
           </span>
         </div>
       )}
@@ -220,6 +234,11 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
               {metric.interpretation && (
                 <div className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-tight line-clamp-2">
                   {metric.interpretation}
+                </div>
+              )}
+              {metric.method && (
+                <div className="text-[9px] font-mono text-zinc-400 truncate" title={metric.method}>
+                  {metric.method}
                 </div>
               )}
             </div>
@@ -255,7 +274,9 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
           </div>
 
           <span className="text-[11px] font-mono text-zinc-500">
-            {!result.isIllustrative ? "Physical IRC Simulation" : "Illustrative Mechanism"}
+            {!result.isIllustrative
+              ? "Computed Trajectory"
+              : result.trajectory?.provenance || "Illustrative Pathway (Not DFT/IRC)"}
           </span>
         </div>
 
@@ -500,8 +521,10 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
               {result.products.map((prod, idx) => (
                 <button
                   key={idx}
+                  disabled={!prod.structure.content}
                   onClick={() => {
-                    const blob = new Blob([prod.structure.content || ""], { type: "text/plain" });
+                    if (!prod.structure.content) return;
+                    const blob = new Blob([prod.structure.content], { type: "text/plain" });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement("a");
                     a.href = url;
@@ -509,7 +532,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({ result, onReset, theme
                     a.click();
                     URL.revokeObjectURL(url);
                   }}
-                  className="px-3.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-white text-xs font-medium flex items-center space-x-1.5 transition-smooth"
+                  className="px-3.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-700 dark:text-white text-xs font-medium flex items-center space-x-1.5 transition-smooth"
                 >
                   <Download className="w-3.5 h-3.5 text-zinc-400" />
                   <span>{prod.name} (SDF)</span>

@@ -30,33 +30,58 @@ import {
 } from "../../types";
 import { Language, translations } from "../../lib/i18n";
 import { api } from "../../services/api";
-
-// CPK Color Palette (Angstroms)
-const CPK_COLORS: Record<
-  string,
-  { color: number; hex: string; radius: number; vdwRadius: number; name: string }
-> = {
-  H: { color: 0xe2e8f0, hex: "#E2E8F0", radius: 0.32, vdwRadius: 1.2, name: "Hydrogen" },
-  C: { color: 0x3f3f46, hex: "#3F3F46", radius: 0.52, vdwRadius: 1.7, name: "Carbon" },
-  N: { color: 0x3b82f6, hex: "#3B82F6", radius: 0.5, vdwRadius: 1.55, name: "Nitrogen" },
-  O: { color: 0xef4444, hex: "#EF4444", radius: 0.48, vdwRadius: 1.52, name: "Oxygen" },
-  F: { color: 0x10b981, hex: "#10B981", radius: 0.48, vdwRadius: 1.47, name: "Fluorine" },
-  CL: { color: 0x059669, hex: "#059669", radius: 0.62, vdwRadius: 1.75, name: "Chlorine" },
-  BR: { color: 0xd97706, hex: "#D97706", radius: 0.72, vdwRadius: 1.85, name: "Bromine" },
-  I: { color: 0x8b5cf6, hex: "#8B5CF6", radius: 0.85, vdwRadius: 1.98, name: "Iodine" },
-  P: { color: 0xf97316, hex: "#F97316", radius: 0.62, vdwRadius: 1.8, name: "Phosphorus" },
-  S: { color: 0xeab308, hex: "#EAB308", radius: 0.62, vdwRadius: 1.8, name: "Sulfur" },
-  CU: { color: 0xc2410c, hex: "#C2410C", radius: 0.78, vdwRadius: 1.4, name: "Copper" },
-  FE: { color: 0xe06e10, hex: "#E06E10", radius: 0.78, vdwRadius: 1.56, name: "Iron" },
-  ZN: { color: 0x7c3aed, hex: "#7C3AED", radius: 0.74, vdwRadius: 1.39, name: "Zinc" },
-  HE: { color: 0x38bdf8, hex: "#38BDF8", radius: 0.45, vdwRadius: 1.4, name: "Helium" },
-  NA: { color: 0x6366f1, hex: "#6366F1", radius: 0.75, vdwRadius: 2.27, name: "Sodium" },
-  CA: { color: 0x14b8a6, hex: "#14B8A6", radius: 0.8, vdwRadius: 2.31, name: "Calcium" },
-  DEFAULT: { color: 0xa1a1aa, hex: "#A1A1AA", radius: 0.5, vdwRadius: 1.6, name: "Unknown" },
-};
+import { getElementData } from "../../lib/elements";
 
 function getAtomInfo(elem: string) {
-  return CPK_COLORS[elem.toUpperCase()] || CPK_COLORS.DEFAULT;
+  const data = getElementData(elem);
+  const colorInt = parseInt(data.hex.slice(1), 16);
+  // Display radius scales smoothly from ASE covalent radius (keeps H smaller, metals slightly larger)
+  const displayRadius = Math.max(0.28, Math.min(0.88, data.covalentRadius * 0.56 + 0.12));
+  return {
+    color: Number.isNaN(colorInt) ? 0xa1a1aa : colorInt,
+    hex: data.hex,
+    radius: displayRadius,
+    covalentRadius: data.covalentRadius,
+    vdwRadius: data.vdwRadius,
+    name: data.name,
+  };
+}
+
+function getUnitCellCorners(lv?: number[][] | null): THREE.Vector3[] | null {
+  if (!Array.isArray(lv) || lv.length !== 3) return null;
+  for (let i = 0; i < 3; i++) {
+    const row = lv[i];
+    if (!Array.isArray(row) || row.length !== 3) return null;
+    for (let j = 0; j < 3; j++) {
+      if (typeof row[j] !== "number" || !Number.isFinite(row[j])) return null;
+    }
+  }
+  const [a, b, c] = lv;
+  const det =
+    a[0] * (b[1] * c[2] - b[2] * c[1]) -
+    a[1] * (b[0] * c[2] - b[2] * c[0]) +
+    a[2] * (b[0] * c[1] - b[1] * c[0]);
+  if (!Number.isFinite(det) || Math.abs(det) <= 1e-6) return null;
+
+  const ox = -0.5 * (a[0] + b[0] + c[0]);
+  const oy = -0.5 * (a[1] + b[1] + c[1]);
+  const oz = -0.5 * (a[2] + b[2] + c[2]);
+
+  const corners: THREE.Vector3[] = [];
+  for (let i = 0; i <= 1; i++) {
+    for (let j = 0; j <= 1; j++) {
+      for (let k = 0; k <= 1; k++) {
+        corners.push(
+          new THREE.Vector3(
+            ox + i * a[0] + j * b[0] + k * c[0],
+            oy + i * a[1] + j * b[1] + k * c[1],
+            oz + i * a[2] + j * b[2] + k * c[2]
+          )
+        );
+      }
+    }
+  }
+  return corners;
 }
 
 interface MoleculeViewer3DProps {
@@ -101,27 +126,57 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
     screenY: number;
   } | null>(null);
 
-  // Sanitize and adapt 2D SVG for current theme and responsive rendering
+  // Sanitize SVG via DOMParser allowlist and adapt pure black fills/strokes for dark/light mode
   const sanitized2DSvg = React.useMemo(() => {
     if (!dynamic2DSvg) return null;
-    let svg = dynamic2DSvg;
-    // Strip XML prolog
-    svg = svg.replace(/<\?xml.*?\?>/gs, "").trim();
-    // Strip hardcoded white background rect
-    svg = svg.replace(/<rect style=['"]opacity:1\.0;fill:#FFFFFF;.*?<\/rect>/gs, "");
-    // Replace black strokes and fills with currentColor for dynamic theme styling
-    svg = svg.replace(/stroke:#000000;?/g, "stroke:currentColor;");
-    svg = svg.replace(/stroke:#000;?/g, "stroke:currentColor;");
-    svg = svg.replace(/fill=['"]#000000['"]/g, 'fill="currentColor"');
-    svg = svg.replace(/fill=['"]#000['"]/g, 'fill="currentColor"');
-    // Ensure preserveAspectRatio
-    if (!svg.includes("preserveAspectRatio")) {
-      svg = svg.replace("<svg ", '<svg preserveAspectRatio="xMidYMid meet" ');
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(dynamic2DSvg, "image/svg+xml");
+      const svgEl = doc.documentElement;
+      if (!svgEl || svgEl.tagName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) {
+        return null;
+      }
+
+      const ALLOWED_TAGS = new Set([
+        "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon",
+        "text", "tspan", "defs", "clippath", "lineargradient", "radialgradient", "stop", "title",
+      ]);
+      const walk = (el: Element) => {
+        for (const child of Array.from(el.children)) {
+          if (!ALLOWED_TAGS.has(child.tagName.toLowerCase())) {
+            child.remove();
+            continue;
+          }
+          for (const attr of Array.from(child.attributes)) {
+            const name = attr.name.toLowerCase();
+            const val = attr.value.trim().toLowerCase();
+            if (name.startsWith("on") || val.startsWith("javascript:") || val.includes("javascript:")) {
+              child.removeAttribute(attr.name);
+            }
+          }
+          walk(child);
+        }
+      };
+      walk(svgEl);
+
+      svgEl.setAttribute("width", "100%");
+      svgEl.setAttribute("height", "100%");
+      if (!svgEl.getAttribute("preserveAspectRatio")) {
+        svgEl.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      }
+
+      let svg = new XMLSerializer().serializeToString(svgEl);
+      svg = svg.replace(/<rect style=['"]opacity:1\.0;fill:#FFFFFF;.*?<\/rect>/gs, "");
+      svg = svg.replace(/stroke:#000000\b/g, "stroke:currentColor");
+      svg = svg.replace(/stroke:#000\b/g, "stroke:currentColor");
+      svg = svg.replace(/fill:#000000\b/g, "fill:currentColor");
+      svg = svg.replace(/fill:#000\b/g, "fill:currentColor");
+      svg = svg.replace(/fill=['"]#000000['"]/g, 'fill="currentColor"');
+      svg = svg.replace(/fill=['"]#000['"]/g, 'fill="currentColor"');
+      return svg;
+    } catch {
+      return null;
     }
-    // Make dimensions responsive
-    svg = svg.replace(/width=['"][0-9]+px['"]/g, 'width="100%"');
-    svg = svg.replace(/height=['"][0-9]+px['"]/g, 'height="100%"');
-    return svg;
   }, [dynamic2DSvg]);
 
   // Pan Puck state
@@ -143,15 +198,12 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
         return "2d_available";
       }
       if (
-        structure.atoms.length > 2 &&
-        structure.atoms.every((a) => Math.abs(a.z) < 1e-4) &&
-        structure.atoms.every((a, idx) => idx === 0 || Math.abs(a.y) < 1e-4)
-      ) {
-        return "2d_available";
-      }
-      if (
         structure.provenance?.geometry_status === "database_computed_3d" ||
-        structure.provenance?.source === "pubchem"
+        structure.provenance?.geometry_status === "experimental_crystal_3d" ||
+        structure.provenance?.geometry_status === "crystal_dft_3d" ||
+        structure.provenance?.source === "pubchem" ||
+        structure.provenance?.source === "cod" ||
+        structure.provenance?.source === "materials_project"
       ) {
         return "3d_available";
       }
@@ -177,30 +229,40 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
     return "identity_unresolved";
   })();
 
-  // Automatically switch to Chemical Structure view when only 2D is available
+  // Automatically switch to Chemical Structure view when only 2D is available,
+  // and switch back to 3D ball-and-stick when a real 3D structure loads
   useEffect(() => {
     if (computedStatus === "2d_available") {
       setRepresentation("2d-structure");
-    } else if (representation === "2d-structure" && !structure?.is2dOnly && structure?.atoms?.some((a) => Math.abs(a.z) > 1e-3)) {
-      // If 3D structure loaded and user was on 2D because of fallback, default back to ball-and-stick
-      // but let them freely switch to 2d-structure if desired
+    } else if (
+      structure &&
+      !structure.is2dOnly &&
+      structure.provenance?.geometry_status !== "2d_depicted"
+    ) {
+      setRepresentation((prev) => (prev === "2d-structure" ? "ball-and-stick" : prev));
     }
-  }, [computedStatus, structure?.structureId]);
+  }, [computedStatus, structure?.structureId, structure?.is2dOnly, structure?.provenance?.geometry_status]);
 
-  // Dynamically retrieve 2D SVG if missing and in 2d-structure view
+  // Dynamically retrieve 2D SVG if missing and in 2d-structure view (cancelled on rapid switches)
   useEffect(() => {
+    let cancelled = false;
     if (representation === "2d-structure" && structure && !structure.svg2d && structure.canonicalSmiles) {
       api
         .get2DDepiction(structure.canonicalSmiles)
         .then((res) => {
-          if (res?.svg) setDynamic2DSvg(res.svg);
+          if (!cancelled && res?.svg) setDynamic2DSvg(res.svg);
         })
-        .catch(() => setDynamic2DSvg(null));
+        .catch(() => {
+          if (!cancelled) setDynamic2DSvg(null);
+        });
     } else if (structure?.svg2d) {
       setDynamic2DSvg(structure.svg2d);
     } else {
       setDynamic2DSvg(null);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [representation, structure?.structureId, structure?.canonicalSmiles, structure?.svg2d]);
 
   // Three.js internal references
@@ -213,6 +275,17 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
   const isPanningRef = useRef(false);
   const previousMousePositionRef = useRef({ x: 0, y: 0 });
   const mouseVelocityRef = useRef({ x: 0, y: 0 });
+  const autoRotateRef = useRef(autoRotate);
+
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
   // Initialize Three.js scene
   useEffect(() => {
@@ -263,7 +336,7 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
         animationFrameId = requestAnimationFrame(animate);
 
         if (moleculeGroupRef.current) {
-          if (autoRotate && !isDraggingRef.current && !isPanningRef.current) {
+          if (autoRotateRef.current && !isDraggingRef.current && !isPanningRef.current) {
             moleculeGroupRef.current.rotation.y += 0.005;
           }
 
@@ -284,6 +357,7 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
         if (!containerRef.current || !renderer || !camera) return;
         const w = containerRef.current.clientWidth;
         const h = containerRef.current.clientHeight;
+        if (w <= 0 || h <= 0) return;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
@@ -295,6 +369,11 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
         cancelAnimationFrame(animationFrameId);
         window.removeEventListener("resize", handleResize);
         renderer.dispose();
+        sceneRef.current = null;
+        cameraRef.current = null;
+        rendererRef.current = null;
+        moleculeGroupRef.current = null;
+        atomMeshesRef.current = [];
       };
     } catch (e: any) {
       setWebGLError("WebGL is not supported on this browser or GPU.");
@@ -302,11 +381,23 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
   }, []);
 
   // Reset pan and position whenever structure switches to avoid showing stale offsets
+  // Auto-fit camera distance to bounding radius on structure change
   useEffect(() => {
     if (moleculeGroupRef.current) {
       moleculeGroupRef.current.position.set(0, 0, 0);
       moleculeGroupRef.current.rotation.set(0, 0, 0);
       mouseVelocityRef.current = { x: 0, y: 0 };
+    }
+    if (cameraRef.current && structure?.atoms?.length) {
+      let maxR = structure.atoms.reduce(
+        (acc, a) => Math.max(acc, Math.hypot(a.x, a.y, a.z)),
+        1.5
+      );
+      const cellCorners = getUnitCellCorners(structure.latticeVectors);
+      if (cellCorners) {
+        maxR = cellCorners.reduce((acc, c) => Math.max(acc, c.length()), maxR);
+      }
+      cameraRef.current.position.set(0, 0, Math.max(10, Math.min(40, maxR * 3.1 + 3.0)));
     }
   }, [structure?.structureId]);
 
@@ -315,18 +406,9 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
     const group = moleculeGroupRef.current;
     if (!group) return;
 
-    // Clear previous geometries and meshes
+    // Clear previous meshes from group
     while (group.children.length > 0) {
-      const obj = group.children[0];
-      group.remove(obj);
-      if ((obj as any).geometry) (obj as any).geometry.dispose();
-      if ((obj as any).material) {
-        if (Array.isArray((obj as any).material)) {
-          (obj as any).material.forEach((m: any) => m.dispose());
-        } else {
-          (obj as any).material.dispose();
-        }
-      }
+      group.remove(group.children[0]);
     }
     atomMeshesRef.current = [];
 
@@ -340,7 +422,11 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
 
     if (atomsToRender.length === 0) return;
 
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+
     const atomSphereGeom = new THREE.SphereGeometry(1, 32, 24);
+    geometries.add(atomSphereGeom);
     const atomLookup: Record<string, { x: number; y: number; z: number }> = {};
 
     // 1. Render Atoms
@@ -357,6 +443,7 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
         metalness: 0.1,
         wireframe: representation === "wireframe",
       });
+      materials.add(mat);
 
       const sphere = new THREE.Mesh(atomSphereGeom, mat);
       sphere.scale.set(scale, scale, scale);
@@ -373,6 +460,7 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
 
     if (bondsToRender.length > 0) {
       const bondCylinderGeom = new THREE.CylinderGeometry(1, 1, 1, 16);
+      geometries.add(bondCylinderGeom);
       const bondColor = theme === "dark" ? 0x71717a : 0xa1a1aa;
 
       bondsToRender.forEach((bond) => {
@@ -394,15 +482,28 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
           color: bondColor,
           roughness: 0.4,
           metalness: 0.1,
+          wireframe: representation === "wireframe",
         });
+        materials.add(bondMat);
 
-        // Double bond rendering
-        if (bond.order >= 2.0) {
-          const offset = new THREE.Vector3(0, 0, 0.09);
+        // Double and triple bond rendering using a perpendicular vector to the bond axis
+        const refAxis = Math.abs(direction.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+        const perp = new THREE.Vector3().crossVectors(direction, refAxis).normalize();
+        if (bond.order >= 2.8) {
+          const offsetMag = 0.14;
+          [-1, 0, 1].forEach((sign) => {
+            const cylinder = new THREE.Mesh(bondCylinderGeom, bondMat);
+            cylinder.scale.set(radius * 0.6, distance, radius * 0.6);
+            cylinder.position.copy(midpoint).addScaledVector(perp, sign * offsetMag);
+            cylinder.quaternion.setFromUnitVectors(up, direction);
+            group.add(cylinder);
+          });
+        } else if (bond.order >= 1.8) {
+          const offsetMag = 0.095;
           [-1, 1].forEach((sign) => {
             const cylinder = new THREE.Mesh(bondCylinderGeom, bondMat);
-            cylinder.scale.set(radius * 0.75, distance, radius * 0.75);
-            cylinder.position.copy(midpoint).add(offset.clone().multiplyScalar(sign));
+            cylinder.scale.set(radius * 0.72, distance, radius * 0.72);
+            cylinder.position.copy(midpoint).addScaledVector(perp, sign * offsetMag);
             cylinder.quaternion.setFromUnitVectors(up, direction);
             group.add(cylinder);
           });
@@ -418,10 +519,13 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
     } else if (atomsToRender.length > 1) {
       // Distance-based bond inference
       const bondCylinderGeom = new THREE.CylinderGeometry(0.09, 0.09, 1, 16);
+      geometries.add(bondCylinderGeom);
       const bondMat = new THREE.MeshStandardMaterial({
         color: theme === "dark" ? 0x71717a : 0xa1a1aa,
         roughness: 0.4,
+        wireframe: representation === "wireframe",
       });
+      materials.add(bondMat);
       const up = new THREE.Vector3(0, 1, 0);
 
       for (let i = 0; i < atomsToRender.length; i++) {
@@ -429,7 +533,9 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
           const a1 = atomsToRender[i];
           const a2 = atomsToRender[j];
           const d = Math.hypot(a1.x - a2.x, a1.y - a2.y, a1.z - a2.z);
-          const maxBondDist = a1.element === "H" || a2.element === "H" ? 1.3 : 1.78;
+          const r1 = getAtomInfo(a1.element).covalentRadius;
+          const r2 = getAtomInfo(a2.element).covalentRadius;
+          const maxBondDist = Math.min(3.2, (r1 + r2) * 1.25);
 
           if (d > 0.4 && d <= maxBondDist) {
             const v1 = new THREE.Vector3(a1.x, a1.y, a1.z);
@@ -446,6 +552,41 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
         }
       }
     }
+
+    // 3. Render Unit Cell Wireframe Box (for periodic crystals)
+    const cellCorners = getUnitCellCorners(structure?.latticeVectors);
+    if (cellCorners) {
+      const edgePairs: [number, number][] = [
+        [0, 1], [2, 3], [4, 5], [6, 7],
+        [0, 2], [1, 3], [4, 6], [5, 7],
+        [0, 4], [1, 5], [2, 6], [3, 7],
+      ];
+      const linePoints: THREE.Vector3[] = [];
+      edgePairs.forEach(([i, j]) => {
+        linePoints.push(cellCorners[i], cellCorners[j]);
+      });
+      const boxGeom = new THREE.BufferGeometry().setFromPoints(linePoints);
+      geometries.add(boxGeom);
+      const boxMat = new THREE.LineBasicMaterial({
+        color: theme === "dark" ? 0xa1a1aa : 0x52525b,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      });
+      materials.add(boxMat);
+      const boxLines = new THREE.LineSegments(boxGeom, boxMat);
+      boxLines.name = "unit-cell-box";
+      group.add(boxLines);
+    }
+
+    return () => {
+      while (group.children.length > 0) {
+        group.remove(group.children[0]);
+      }
+      atomMeshesRef.current = [];
+      geometries.forEach((geometry) => geometry.dispose());
+      materials.forEach((material) => material.dispose());
+    };
   }, [structure, trajectoryAtoms, representation, theme]);
 
   // Panning helper: modifies molecule position in 3D scene
@@ -548,29 +689,41 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
     isPanningRef.current = false;
   };
 
+  const computeFitDistance = useCallback(() => {
+    if (!structure?.atoms?.length) return 14;
+    let maxR = structure.atoms.reduce(
+      (acc, a) => Math.max(acc, Math.hypot(a.x, a.y, a.z)),
+      1.5
+    );
+    const cellCorners = getUnitCellCorners(structure.latticeVectors);
+    if (cellCorners) {
+      maxR = cellCorners.reduce((acc, c) => Math.max(acc, c.length()), maxR);
+    }
+    return Math.max(10, Math.min(40, maxR * 3.1 + 3.0));
+  }, [structure]);
+
   const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
     if (!cameraRef.current) return;
     cameraRef.current.position.z += e.deltaY * 0.015;
-    cameraRef.current.position.z = Math.max(3.5, Math.min(35, cameraRef.current.position.z));
+    cameraRef.current.position.z = Math.max(3.5, Math.min(40, cameraRef.current.position.z));
   };
 
   const resetCamera = useCallback(() => {
     setZoom2D(1);
     if (cameraRef.current && moleculeGroupRef.current) {
-      cameraRef.current.position.set(0, 0, 14);
+      cameraRef.current.position.set(0, 0, computeFitDistance());
       moleculeGroupRef.current.position.set(0, 0, 0);
       moleculeGroupRef.current.rotation.set(0, 0, 0);
       mouseVelocityRef.current = { x: 0, y: 0 };
     }
-  }, []);
+  }, [computeFitDistance]);
 
   const toggleFullscreen = () => {
     if (!containerRef.current) return;
     if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen().then(() => setIsFullscreen(true));
+      containerRef.current.requestFullscreen().catch(() => {});
     } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false));
+      document.exitFullscreen().catch(() => {});
     }
   };
 
@@ -587,16 +740,35 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
             <span>{t.statusLoading || "Loading..."}</span>
           </span>
         );
-      case "3d_available":
+      case "3d_available": {
+        const src = structure?.provenance?.source;
+        if (representation === "2d-structure") {
+          return (
+            <span
+              data-testid="status-indicator-2d-toggle"
+              className="flex items-center space-x-1.5 px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900/80 text-[10px] font-mono text-zinc-600 dark:text-zinc-300"
+            >
+              <FileText className="w-2.5 h-2.5" />
+              <span>2D View (3D available)</span>
+            </span>
+          );
+        }
+        const dbLabel =
+          src === "cod"
+            ? "3D: Experimental Crystal (COD)"
+            : src === "materials_project"
+              ? "3D: Crystal (Materials Project)"
+              : t.status3dDatabase || "3D: Database (PubChem)";
         return (
           <span
             data-testid="status-indicator-3d-available"
             className="flex items-center space-x-1.5 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/80 dark:bg-emerald-950/60 text-[10px] font-mono text-emerald-700 dark:text-emerald-300"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>{t.status3dDatabase || "3D: Database (PubChem)"}</span>
+            <span>{dbLabel}</span>
           </span>
         );
+      }
       case "3d_generated":
         return (
           <span
@@ -743,16 +915,18 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
         </div>
       )}
 
-      {/* 2D Only Notice Banner */}
+      {/* 2D Only Notice Banner (displays exact backend fallback reason when provided) */}
       {computedStatus === "2d_available" && (
         <div
           data-testid="notice-2d-only"
-          className="absolute top-12 left-4 right-4 z-20 flex items-center justify-between px-3.5 py-2 rounded-xl bg-amber-50/90 dark:bg-amber-950/70 border border-amber-200 dark:border-amber-900/60 backdrop-blur-sm text-xs text-amber-800 dark:text-amber-200 shadow-sm"
+          className="absolute top-16 left-4 right-4 z-20 flex items-center justify-between px-3.5 py-2 rounded-xl bg-amber-50/90 dark:bg-amber-950/70 border border-amber-200 dark:border-amber-900/60 backdrop-blur-sm text-xs text-amber-800 dark:text-amber-200 shadow-sm"
         >
           <div className="flex items-center space-x-2">
             <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0" />
             <span className="font-medium">
-              {t.structure2dOnlyNotice || "3D structure unavailable — displaying 2D chemical structure."}
+              {structure?.validation?.warnings?.[0] ||
+                t.structure2dOnlyNotice ||
+                "3D structure unavailable — displaying 2D chemical structure."}
             </span>
           </div>
           {onRetry3D && (
@@ -766,6 +940,64 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
           )}
         </div>
       )}
+
+      {/* Periodic Crystal Unit Cell Notice (bottom-left above stamp so it never covers atoms) */}
+      {computedStatus === "3d_available" &&
+        representation !== "2d-structure" &&
+        (structure?.provenance?.source === "cod" ||
+          structure?.provenance?.source === "materials_project") && (
+          <div
+            data-testid="notice-crystal-unit-cell"
+            className="absolute bottom-14 left-4 max-w-lg z-20 flex items-center justify-between px-3 py-1.5 rounded-xl bg-white/95 dark:bg-zinc-950/90 border border-zinc-200 dark:border-zinc-800 backdrop-blur-sm text-[11px] text-zinc-700 dark:text-zinc-300 shadow-sm"
+          >
+            <span className="truncate">
+              {structure.validation?.warnings?.[0] ||
+                "Periodic crystal unit cell — not a single gas-phase molecule."}
+            </span>
+            {structure.provenance?.source_record_url && (
+              <a
+                href={structure.provenance.source_record_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ml-2 flex-shrink-0 font-mono underline hover:text-zinc-900 dark:hover:text-white"
+              >
+                {structure.provenance.source_record_id || "Record"}
+              </a>
+            )}
+          </div>
+        )}
+
+      {/* Element Color Legend & Counts (visible in 3D view) */}
+      {representation !== "2d-structure" && (structure?.atoms?.length || trajectoryAtoms?.length) ? (
+        <div
+          data-testid="element-color-legend"
+          className="absolute top-16 left-4 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none"
+        >
+          {Object.entries(
+            (trajectoryAtoms && trajectoryAtoms.length > 0 ? trajectoryAtoms : structure?.atoms || []).reduce(
+              (acc: Record<string, number>, a) => {
+                const el = a.element;
+                acc[el] = (acc[el] || 0) + 1;
+                return acc;
+              },
+              {}
+            )
+          ).map(([el, count]) => (
+            <span
+              key={el}
+              className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-white/85 dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-800 text-[10px] font-mono text-zinc-700 dark:text-zinc-300"
+            >
+              <span
+                className="w-2 h-2 rounded-full inline-block"
+                style={{ backgroundColor: getAtomInfo(el).hex }}
+              />
+              <span>
+                {el}×{count}
+              </span>
+            </span>
+          ))}
+        </div>
+      ) : null}
 
       {/* WebGL Error Fallback */}
       {webGLError && (
@@ -950,7 +1182,7 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
           )
         )}
 
-        <div className="w-[1px] h-3.5 bg-zinc-200 dark:border-zinc-800 mx-1" />
+        <div className="w-[1px] h-3.5 bg-zinc-200 dark:bg-zinc-800 mx-1" />
 
         {/* Rotate Toggle */}
         {representation !== "2d-structure" && (

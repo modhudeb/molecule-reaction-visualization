@@ -43,8 +43,8 @@ ReactionJobStatus = Literal[
 
 
 class ReactionSubmissionRequest(BaseModel):
-    jobId: Optional[str] = None  # Client idempotency key
-    reactants: List[MolecularInput]
+    jobId: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")  # Client idempotency key
+    reactants: List[MolecularInput] = Field(min_length=1, max_length=20)
     conditions: ReactionConditions = Field(default_factory=ReactionConditions)
     requestedOutputs: List[str] = Field(
         default_factory=lambda: [
@@ -110,11 +110,11 @@ class ReactionFrame(BaseModel):
 
 
 class TrajectoryData(BaseModel):
-    kind: Literal["computed_trajectory"] = "computed_trajectory"
+    kind: Literal["computed_trajectory", "illustrative_animation"] = "illustrative_animation"
     frames: List[ReactionFrame]
     timeStep: Optional[float] = 10.0
     timeUnit: Literal["fs", "ps", "ns"] = "fs"
-    provenance: str = "Transition State IRC (Intrinsic Reaction Coordinate)"
+    provenance: str = "Illustrative animation (not a DFT/IRC calculation)"
 
 
 class IllustrativeStage(BaseModel):

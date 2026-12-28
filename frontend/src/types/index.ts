@@ -56,6 +56,8 @@ export interface ValidationMetadata {
 export interface StructureProvenance {
   source:
     | "pubchem"
+    | "cod"
+    | "materials_project"
     | "openbabel"
     | "rdkit"
     | "ase"
@@ -63,6 +65,7 @@ export interface StructureProvenance {
     | "model_api"
     | "saved_store"
     | "user_upload"
+    | "element_reference"
     | "demo";
   toolVersion?: string;
   createdAt: string;
@@ -73,6 +76,8 @@ export interface StructureProvenance {
   optimization_status?: string;
   geometry_status?:
     | "database_computed_3d"
+    | "experimental_crystal_3d"
+    | "crystal_dft_3d"
     | "locally_generated_conformer"
     | "calculator_optimized_geometry"
     | "unoptimized_initial_geometry"
@@ -106,6 +111,7 @@ export interface MolecularStructurePayload {
   coordinateUnits?: "angstrom";
   is2dOnly?: boolean;
   svg2d?: string;
+  latticeVectors?: number[][];
   provenance: StructureProvenance;
   validation?: ValidationMetadata;
   limitations?: string[];
@@ -202,7 +208,7 @@ export interface ReactionFrame {
 }
 
 export interface TrajectoryData {
-  kind: "computed_trajectory";
+  kind: "computed_trajectory" | "illustrative_animation";
   frames: ReactionFrame[];
   timeStep?: number;
   timeUnit: "fs" | "ps" | "ns";

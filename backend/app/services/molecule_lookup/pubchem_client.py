@@ -3,20 +3,21 @@
 Supports:
 - Explicit Candidate Matching (prevents silent wrong-chemical selection)
 - PubChem PUG REST API query & CID resolution
-- Periodic Table (118 elements)
+- Full 118-element Periodic Table (single source of truth from ASE ase.data)
 - Radicals & Open-Valence Fragments (with legal saturated combinations)
-- Inorganic Salts & Minerals
-- Universal Dynamic Stoichiometric Cluster Parser (Fibonacci 3D sphere)
-- Integration with Conformer Providers (PubChem3D, Open Babel, RDKit, ASE)
+- Integration with Conformer Providers (PubChem3D, COD/MP Crystal, RDKit, Open Babel, ASE)
 """
 
 import asyncio
 import datetime
+import logging
 import math
 import re
+import time
 import uuid
+from collections import OrderedDict
 from typing import Optional, Dict, Any, List, Tuple
-import httpx
+from urllib.parse import quote
 from rdkit import Chem
 
 from app.core.config import settings
@@ -33,70 +34,67 @@ from app.schemas.molecular import (
     ConformerRequest,
     InputClassification,
 )
+from app.services.chemistry.elements import (
+    ALL_ELEMENTS as PERIODIC_TABLE,
+    format_hill_formula,
+    parse_formula_counts,
+    parse_formula_with_charge,
+)
 from app.services.chemistry.rdkit_engine import (
     generate_3d_structure_from_smiles,
     generate_2d_depiction_svg,
     validate_and_parse_smiles,
 )
 from app.services.molecule_lookup.saved_store import find_in_saved, get_all_saved
-from app.services.molecule_lookup.classifier import classify_input, parse_molecular_formula
+from app.services.molecule_lookup.classifier import classify_input
+from app.services.molecule_lookup.pubchem_http import PubChemServiceError, pubchem_request
 from app.services.conformer_providers.registry import conformer_registry
 
-# In-memory LRU cache
-_LOOKUP_CACHE: Dict[str, ResolveResponse] = {}
+logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# 1. Periodic Table Elements Database (All 118 Elements)
-# ---------------------------------------------------------------------------
-PERIODIC_TABLE: List[Dict[str, Any]] = [
-    {"symbol": "H", "name": "Hydrogen", "bn": "হাইড্রোজেন", "num": 1, "mass": 1.008, "smiles": "[H]"},
-    {"symbol": "He", "name": "Helium", "bn": "হিলিয়াম", "num": 2, "mass": 4.0026, "smiles": "[He]"},
-    {"symbol": "Li", "name": "Lithium", "bn": "লিথিয়াম", "num": 3, "mass": 6.94, "smiles": "[Li]"},
-    {"symbol": "Be", "name": "Beryllium", "bn": "বেরিলিয়াম", "num": 4, "mass": 9.0122, "smiles": "[Be]"},
-    {"symbol": "B", "name": "Boron", "bn": "বোরন", "num": 5, "mass": 10.81, "smiles": "[B]"},
-    {"symbol": "C", "name": "Carbon", "bn": "কার্বন", "num": 6, "mass": 12.011, "smiles": "[C]"},
-    {"symbol": "N", "name": "Nitrogen", "bn": "নাইট্রোজেন", "num": 7, "mass": 14.007, "smiles": "[N]"},
-    {"symbol": "O", "name": "Oxygen", "bn": "অক্সিজেন", "num": 8, "mass": 15.999, "smiles": "[O]"},
-    {"symbol": "F", "name": "Fluorine", "bn": "ফ্লোরিন", "num": 9, "mass": 18.998, "smiles": "[F]"},
-    {"symbol": "Ne", "name": "Neon", "bn": "নিয়ন", "num": 10, "mass": 20.180, "smiles": "[Ne]"},
-    {"symbol": "Na", "name": "Sodium", "bn": "সোডিয়াম", "num": 11, "mass": 22.990, "smiles": "[Na+]"},
-    {"symbol": "Mg", "name": "Magnesium", "bn": "ম্যাগনেসিয়াম", "num": 12, "mass": 24.305, "smiles": "[Mg+2]"},
-    {"symbol": "Al", "name": "Aluminium", "bn": "অ্যালুমিনিয়াম", "num": 13, "mass": 26.982, "smiles": "[Al+3]"},
-    {"symbol": "Si", "name": "Silicon", "bn": "সিলিকন", "num": 14, "mass": 28.085, "smiles": "[Si]"},
-    {"symbol": "P", "name": "Phosphorus", "bn": "ফসফরাস", "num": 15, "mass": 30.974, "smiles": "[P]"},
-    {"symbol": "S", "name": "Sulfur", "bn": "সালফার", "num": 16, "mass": 32.06, "smiles": "[S]"},
-    {"symbol": "Cl", "name": "Chlorine", "bn": "ক্লোরিন", "num": 17, "mass": 35.45, "smiles": "[Cl-]"},
-    {"symbol": "Ar", "name": "Argon", "bn": "আর্গন", "num": 18, "mass": 39.948, "smiles": "[Ar]"},
-    {"symbol": "K", "name": "Potassium", "bn": "পটাশিয়াম", "num": 19, "mass": 39.098, "smiles": "[K+]"},
-    {"symbol": "Ca", "name": "Calcium", "bn": "ক্যালসিয়াম", "num": 20, "mass": 40.078, "smiles": "[Ca+2]"},
-    {"symbol": "Sc", "name": "Scandium", "bn": "স্ক্যান্ডিয়াম", "num": 21, "mass": 44.956, "smiles": "[Sc]"},
-    {"symbol": "Ti", "name": "Titanium", "bn": "টাইটানিয়াম", "num": 22, "mass": 47.867, "smiles": "[Ti]"},
-    {"symbol": "V", "name": "Vanadium", "bn": "ভ্যানাডিয়াম", "num": 23, "mass": 50.942, "smiles": "[V]"},
-    {"symbol": "Cr", "name": "Chromium", "bn": "ক্রোমিয়াম", "num": 24, "mass": 51.996, "smiles": "[Cr]"},
-    {"symbol": "Mn", "name": "Manganese", "bn": "ম্যাঙ্গানিজ", "num": 25, "mass": 54.938, "smiles": "[Mn]"},
-    {"symbol": "Fe", "name": "Iron", "bn": "লোহা", "num": 26, "mass": 55.845, "smiles": "[Fe+2]"},
-    {"symbol": "Co", "name": "Cobalt", "bn": "কোবাল্ট", "num": 27, "mass": 58.933, "smiles": "[Co]"},
-    {"symbol": "Ni", "name": "Nickel", "bn": "নিকেল", "num": 28, "mass": 58.693, "smiles": "[Ni]"},
-    {"symbol": "Cu", "name": "Copper", "bn": "তামা", "num": 29, "mass": 63.546, "smiles": "[Cu+2]"},
-    {"symbol": "Zn", "name": "Zinc", "bn": "দস্তা", "num": 30, "mass": 65.38, "smiles": "[Zn+2]"},
-    {"symbol": "Ga", "name": "Gallium", "bn": "গ্যালিয়াম", "num": 31, "mass": 69.723, "smiles": "[Ga]"},
-    {"symbol": "Ge", "name": "Germanium", "bn": "জার্মেনিয়াম", "num": 32, "mass": 72.630, "smiles": "[Ge]"},
-    {"symbol": "As", "name": "Arsenic", "bn": "আর্সেনিক", "num": 33, "mass": 74.922, "smiles": "[As]"},
-    {"symbol": "Se", "name": "Selenium", "bn": "সেলেনিয়াম", "num": 34, "mass": 78.971, "smiles": "[Se]"},
-    {"symbol": "Br", "name": "Bromine", "bn": "ব্রোমিন", "num": 35, "mass": 79.904, "smiles": "[Br-]"},
-    {"symbol": "Kr", "name": "Krypton", "bn": "ক্রিপ্টন", "num": 36, "mass": 83.798, "smiles": "[Kr]"},
-    {"symbol": "Rb", "name": "Rubidium", "bn": "রুবিডিয়াম", "num": 37, "mass": 85.468, "smiles": "[Rb+]"},
-    {"symbol": "Sr", "name": "Strontium", "bn": "স্ট্রনসিয়াম", "num": 38, "mass": 87.62, "smiles": "[Sr+2]"},
-    {"symbol": "Pd", "name": "Palladium", "bn": "প্যালাডিয়াম", "num": 46, "mass": 106.42, "smiles": "[Pd]"},
-    {"symbol": "Ag", "name": "Silver", "bn": "রূপা", "num": 47, "mass": 107.87, "smiles": "[Ag+]"},
-    {"symbol": "Sn", "name": "Tin", "bn": "টিন", "num": 50, "mass": 118.71, "smiles": "[Sn]"},
-    {"symbol": "I", "name": "Iodine", "bn": "আয়োডিন", "num": 53, "mass": 126.90, "smiles": "[I-]"},
-    {"symbol": "Xe", "name": "Xenon", "bn": "জেনন", "num": 54, "mass": 131.29, "smiles": "[Xe]"},
-    {"symbol": "Pt", "name": "Platinum", "bn": "প্ল্যাটিনাম", "num": 78, "mass": 195.08, "smiles": "[Pt]"},
-    {"symbol": "Au", "name": "Gold", "bn": "সোনা", "num": 79, "mass": 196.97, "smiles": "[Au]"},
-    {"symbol": "Hg", "name": "Mercury", "bn": "পারদ", "num": 80, "mass": 200.59, "smiles": "[Hg]"},
-    {"symbol": "Pb", "name": "Lead", "bn": "সীসা", "num": 82, "mass": 207.2, "smiles": "[Pb+2]"},
-]
+_PUBCHEM_PROPS = (
+    "Title,IUPACName,MolecularFormula,MolecularWeight,"
+    "SMILES,ConnectivitySMILES,CanonicalSMILES,IsomericSMILES"
+)
+
+# Bounded in-memory LRU cache with TTL (prevents unbounded memory growth and stale data)
+_CACHE_MAX_SIZE = 256
+_CACHE_TTL_SECONDS = 3600.0
+
+
+class _TTLLRUCache:
+    def __init__(self, max_size: int = _CACHE_MAX_SIZE, ttl: float = _CACHE_TTL_SECONDS):
+        self._max_size = max_size
+        self._ttl = ttl
+        self._store: OrderedDict[str, Tuple[float, Any]] = OrderedDict()
+
+    def __contains__(self, key: str) -> bool:
+        entry = self._store.get(key)
+        if entry is None:
+            return False
+        if time.monotonic() - entry[0] > self._ttl:
+            self._store.pop(key, None)
+            return False
+        return True
+
+    def __getitem__(self, key: str) -> Any:
+        entry = self._store[key]
+        self._store.move_to_end(key)
+        return entry[1]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._store[key] = (time.monotonic(), value)
+        self._store.move_to_end(key)
+        while len(self._store) > self._max_size:
+            self._store.popitem(last=False)
+
+    def clear(self) -> None:
+        self._store.clear()
+
+
+_LOOKUP_CACHE = _TTLLRUCache()
+_AUTOCOMPLETE_CACHE = _TTLLRUCache(max_size=256, ttl=600.0)
+_AUTOCOMPLETE_MIN_CHARS = 3
 
 # ---------------------------------------------------------------------------
 # 2. Open-Valence Radicals & Fragments
@@ -315,8 +313,8 @@ def _create_single_atom_structure(element_data: Dict[str, Any]) -> MolecularStru
         coordinateUnits="angstrom",
         svg2d=svg2d,
         provenance=StructureProvenance(
-            source="demo",
-            software="Element Reference",
+            source="element_reference",
+            software="Element Reference (ASE ase.data)",
             toolVersion="1.0.0",
             createdAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
             method="Single atom visualization at origin (0,0,0)",
@@ -387,40 +385,6 @@ def _create_radical_structure(rad_data: Dict[str, Any]) -> MolecularStructurePay
     )
 
 
-def _parse_arbitrary_chemical_formula(raw: str) -> Optional[Tuple[List[str], float]]:
-    clean = raw.strip()
-    if not clean or any(ch in clean for ch in "=#@/-+"):
-        return None
-
-    pattern = re.compile(r"([A-Z][a-z]?)(\d*)")
-    matches = pattern.findall(clean)
-    if not matches:
-        return None
-
-    reconstructed = "".join(sym + count for sym, count in matches)
-    if reconstructed != clean:
-        return None
-
-    pt = Chem.GetPeriodicTable()
-    atom_list: List[str] = []
-    total_mw = 0.0
-
-    for sym, count_str in matches:
-        try:
-            anum = pt.GetAtomicNumber(sym)
-        except Exception:
-            return None
-        count = int(count_str) if count_str else 1
-        mass = pt.GetAtomicWeight(anum)
-        for _ in range(count):
-            atom_list.append(sym)
-            total_mw += mass
-
-    return (atom_list, round(total_mw, 3))
-
-
-
-
 def get_legal_combinations(query: str) -> List[LegalCombination]:
     clean = query.strip().lower().replace("[", "").replace("]", "")
     return LEGAL_COMBINATIONS_MAP.get(clean, [])
@@ -447,15 +411,46 @@ COMMON_UNAMBIGUOUS_FORMULAS: Dict[str, int] = {
 }
 
 
+def _has_explicit_isotope(formula: str) -> bool:
+    """Return True if the formula explicitly specifies an isotope (e.g. D2O, CDCl3, T2O, [13C], 14C)."""
+    f = (formula or "").strip()
+    if not f:
+        return False
+    # Bracketed isotope labels such as [13C], [2H], [3H], [18O]
+    if re.search(r"\[\d+[A-Z]", f):
+        return True
+    # Deuterium (D) / Tritium (T) not followed by a lowercase letter (avoids Dy, Ti, Cd, Pt, etc.)
+    if re.search(r"[DT](?![a-z])", f):
+        return True
+    # Unbracketed mass numbers like 13C, 14C, 15N, 18O (avoids stoichiometric prefixes like 2H2O, 10H2O)
+    if re.search(r"(?:^|[·.\s])\d{2,}(?!H2O(?![A-Za-z0-9]))[A-Z]", f):
+        return True
+    return False
+
+
 def _filter_parent_candidates(props: List[Dict[str, Any]], target_formula: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Filter candidate records to unlabelled parent compounds, excluding isotopic variants."""
+    """Filter candidate records to matching stoichiometry, excluding isotopic variants unless explicitly requested."""
     if not props:
         return []
     filtered = props
+    explicit_isotope = _has_explicit_isotope(target_formula) if target_formula else False
+
     if target_formula:
-        filtered = [p for p in props if p.get("MolecularFormula", "").lower() == target_formula.lower()]
-        if not filtered:
-            filtered = props
+        target_parsed = None if explicit_isotope else parse_formula_with_charge(target_formula)
+        if target_parsed is not None:
+            target_counts, target_charge = target_parsed
+            matched = []
+            for p in props:
+                cand_parsed = parse_formula_with_charge(p.get("MolecularFormula", ""))
+                if cand_parsed is not None and cand_parsed == (target_counts, target_charge):
+                    matched.append(p)
+            filtered = matched
+        else:
+            matched = [p for p in props if p.get("MolecularFormula", "").lower() == target_formula.lower()]
+            filtered = matched
+
+    if explicit_isotope:
+        return filtered
 
     # Exclude isotope labelled compounds ([2H], [3H], [14C], etc.)
     non_isotopic = []
@@ -483,58 +478,73 @@ async def resolve_pubchem_cid(cid_val: Any) -> ResolveResponse:
             message=f"Invalid PubChem CID: '{cid_val}'",
         )
 
-    headers = {"User-Agent": "MolecularReactionWorkbench/1.0"}
-    url = f"{settings.PUBCHEM_BASE_URL}/compound/cid/{cid}/property/Title,IUPACName,MolecularFormula,MolecularWeight,SMILES,ConnectivitySMILES,CanonicalSMILES,IsomericSMILES/JSON"
+    try:
+        res = await pubchem_request("GET", f"compound/cid/{cid}/property/{_PUBCHEM_PROPS}/JSON")
+    except PubChemServiceError as exc:
+        logger.warning("PubChem CID lookup failed for %s: %s", cid, exc)
+        return ResolveResponse(
+            found=False,
+            status="provider_unavailable",
+            query=str(cid),
+            message=f"PubChem CID retrieval failed: {str(exc)}",
+        )
 
-    async with httpx.AsyncClient(timeout=min(settings.PUBCHEM_TIMEOUT_SECONDS, 8)) as client:
-        try:
-            res = await client.get(url, headers=headers)
-            if res.status_code == 200:
-                data = res.json()
-                props = data.get("PropertyTable", {}).get("Properties", [])
-                if props:
-                    p = props[0]
-                    smiles = p.get("SMILES") or p.get("ConnectivitySMILES") or p.get("CanonicalSMILES") or p.get("IsomericSMILES")
-                    formula = p.get("MolecularFormula")
-                    title = p.get("Title") or p.get("IUPACName") or f"CID {cid}"
-                    mw = float(p.get("MolecularWeight", 0.0))
+    if res.status_code in (400, 404):
+        return ResolveResponse(
+            found=False,
+            status="not_found",
+            query=str(cid),
+            message=f"PubChem CID {cid} not found.",
+        )
 
-                    conf_req = ConformerRequest(
-                        cid=cid,
-                        smiles=smiles,
-                        formula=formula,
-                        optimize=True,
-                    )
-                    conf_res = await conformer_registry.generate_conformer(conf_req)
+    try:
+        data = res.json()
+    except ValueError as exc:
+        logger.warning("Invalid JSON from PubChem for CID %s: %s", cid, exc)
+        return ResolveResponse(
+            found=False,
+            status="provider_unavailable",
+            query=str(cid),
+            message="PubChem returned an invalid response.",
+        )
 
-                    return ResolveResponse(
-                        found=True,
-                        status="resolved",
-                        query=str(cid),
-                        input_classification=InputClassification(
-                            raw_query=str(cid),
-                            normalized_query=str(cid),
-                            input_type="pubchem_cid",
-                        ),
-                        resolved=ResolvedMolecule(
-                            canonicalSmiles=smiles,
-                            molecularFormula=formula,
-                            molecularWeight=mw,
-                            iupacName=title,
-                            source="pubchem",
-                            sourceId=str(cid),
-                            cid=cid,
-                        ),
-                        structure=conf_res.structure,
-                        message=f"Resolved PubChem CID {cid} ({title}). 3D source: {conf_res.provider}",
-                    )
-        except Exception as exc:
-            return ResolveResponse(
-                found=False,
-                status="provider_unavailable",
-                query=str(cid),
-                message=f"PubChem CID retrieval failed: {str(exc)}",
-            )
+    props = data.get("PropertyTable", {}).get("Properties", [])
+    if props:
+        p = props[0]
+        smiles = p.get("SMILES") or p.get("ConnectivitySMILES") or p.get("CanonicalSMILES") or p.get("IsomericSMILES")
+        formula = p.get("MolecularFormula")
+        title = p.get("Title") or p.get("IUPACName") or f"CID {cid}"
+        mw = float(p.get("MolecularWeight", 0.0))
+
+        conf_req = ConformerRequest(
+            cid=cid,
+            smiles=smiles,
+            formula=formula,
+            optimize=True,
+        )
+        conf_res = await conformer_registry.generate_conformer(conf_req)
+
+        return ResolveResponse(
+            found=True,
+            status="resolved",
+            query=str(cid),
+            input_classification=InputClassification(
+                raw_query=str(cid),
+                normalized_query=str(cid),
+                input_type="pubchem_cid",
+            ),
+            resolved=ResolvedMolecule(
+                canonicalSmiles=smiles,
+                molecularFormula=formula,
+                molecularWeight=mw,
+                iupacName=title,
+                source="pubchem",
+                sourceId=str(cid),
+                cid=cid,
+            ),
+            structure=conf_res.structure,
+            message=f"Resolved PubChem CID {cid} ({title}). 3D source: {conf_res.provider}",
+        )
 
     return ResolveResponse(
         found=False,
@@ -544,23 +554,52 @@ async def resolve_pubchem_cid(cid_val: Any) -> ResolveResponse:
     )
 
 
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return f if f == f else default
+    except (TypeError, ValueError):
+        return default
+
+
+def invalidate_lookup_cache() -> None:
+    """Clear the in-memory molecule lookup cache (called after saved_store mutations)."""
+    _LOOKUP_CACHE.clear()
+
+
 async def resolve_formula(
     formula: str,
     classification: InputClassification,
     selected_candidate_id: Optional[str] = None,
 ) -> ResolveResponse:
-    """Resolve a molecular formula (e.g. CH4, H2O, CO4, ZnSO4) using fastformula with ambiguity detection."""
+    """Resolve a molecular formula (e.g. CH4, H2O, CO4, CuSO4, CuSO4.5H2O) using fastformula with ambiguity detection."""
     clean = formula.strip()
-    headers = {"User-Agent": "MolecularReactionWorkbench/1.0"}
+    pubchem_unavailable_error: Optional[str] = None
+
+    # Convert hydrate dot formulas (e.g. CuSO4.5H2O / CuSO4·5H2O) to flat Hill formula for PubChem fastformula
+    query_formula = clean
+    parsed_input = parse_formula_with_charge(clean)
+    if ("." in clean or "·" in clean) and parsed_input is not None:
+        query_formula = format_hill_formula(parsed_input[0])
 
     # 1. PubChem PUG REST fastformula
     if settings.PUBCHEM_ENABLED:
-        url = f"{settings.PUBCHEM_BASE_URL}/compound/fastformula/{clean}/property/Title,IUPACName,MolecularFormula,MolecularWeight,SMILES,ConnectivitySMILES,CanonicalSMILES,IsomericSMILES/JSON"
-        async with httpx.AsyncClient(timeout=min(settings.PUBCHEM_TIMEOUT_SECONDS, 8)) as client:
-            try:
-                res = await client.get(url, headers=headers)
-                if res.status_code == 200:
+        encoded = quote(query_formula, safe="")
+        try:
+            res = await pubchem_request(
+                "GET",
+                f"compound/fastformula/{encoded}/property/{_PUBCHEM_PROPS}/JSON",
+                params={"MaxRecords": 50},
+            )
+            if res.status_code == 200:
+                try:
                     data = res.json()
+                except ValueError as exc:
+                    pubchem_unavailable_error = f"Invalid PubChem response: {exc}"
+                    logger.warning("Invalid JSON from PubChem fastformula for %s: %s", clean, exc)
+                    data = None
+
+                if data is not None:
                     props = data.get("PropertyTable", {}).get("Properties", [])
                     parent_props = _filter_parent_candidates(props, target_formula=clean)
 
@@ -576,8 +615,8 @@ async def resolve_formula(
                         cand = CandidateMatch(
                             candidate_id=f"pubchem-{cid}",
                             title=title,
-                            formula=p.get("MolecularFormula") or clean,
-                            molecular_weight=float(p.get("MolecularWeight", 0.0)),
+                            formula=p.get("MolecularFormula") or query_formula,
+                            molecular_weight=_safe_float(p.get("MolecularWeight")),
                             smiles=s,
                             cid=cid,
                             source="pubchem",
@@ -601,12 +640,12 @@ async def resolve_formula(
                             target_cid = COMMON_UNAMBIGUOUS_FORMULAS[clean_lower]
                             return await resolve_pubchem_cid(target_cid)
 
-                        # If there is only ONE candidate or all candidates have identical structure
-                        if len(distinct_structures) <= 1 and len(candidates) == 1:
+                        # If there is only ONE distinct structure across returned candidates
+                        if len(distinct_structures) <= 1:
                             chosen = candidates[0]
                             return await resolve_pubchem_cid(chosen.cid)
 
-                        # Multiple distinct structural isomers (e.g. CO4 -> 4-Trioxetanone, 1,2,4,5-Tetraoxaspiro[2.2]pentane, etc.)
+                        # Multiple distinct structural isomers (e.g. CO4)
                         # REQUIRE candidate selection! Do NOT assign an arbitrary 3D model automatically.
                         return ResolveResponse(
                             found=False,
@@ -616,8 +655,9 @@ async def resolve_formula(
                             candidates=candidates[:8],
                             message=f"Formula '{clean}' matches multiple distinct chemical structures. Please select the intended chemical from the candidates.",
                         )
-            except Exception:
-                pass
+        except PubChemServiceError as exc:
+            pubchem_unavailable_error = str(exc)
+            logger.warning("PubChem fastformula lookup unavailable for %s: %s", clean, exc)
 
     # 2. ASE Potential Optimization for FCC metal clusters (Al, Cu, Ag, Au, Ni, Pd, Pt)
     ase_req = ConformerRequest(formula=clean, optimize=True)
@@ -638,6 +678,15 @@ async def resolve_formula(
                 message="Optimized with ASE Effective Medium Theory (EMT) potential.",
             )
 
+    if pubchem_unavailable_error:
+        return ResolveResponse(
+            found=False,
+            status="provider_unavailable",
+            query=clean,
+            input_classification=classification,
+            message=f"PubChem formula lookup temporarily unavailable: {pubchem_unavailable_error}",
+        )
+
     # 3. For unresolved formulas that couldn't be matched:
     # Strictly adhere to scientific validity: Never generate arbitrary coordinates and label them valid.
     return ResolveResponse(
@@ -656,7 +705,15 @@ async def resolve_chemical_name(
 ) -> ResolveResponse:
     """Resolve a chemical by name, strictly verifying that the title matches to prevent vendor code / dye bugs."""
     clean = name.strip()
-    headers = {"User-Agent": "MolecularReactionWorkbench/1.0"}
+    clean_lower = clean.lower()
+
+    # Match curated common compounds by exact display/IUPAC name (e.g. "Copper(II) Sulfate" -> CID 24462)
+    for item in COMMON_COMPOUNDS:
+        if item.get("cid") and clean_lower in (
+            (item.get("name") or "").lower(),
+            (item.get("chemicalName") or "").lower(),
+        ):
+            return await resolve_pubchem_cid(item["cid"])
 
     if not settings.PUBCHEM_ENABLED:
         return ResolveResponse(
@@ -667,82 +724,99 @@ async def resolve_chemical_name(
             message="PubChem search is disabled.",
         )
 
-    url = f"{settings.PUBCHEM_BASE_URL}/compound/name/{clean}/property/Title,IUPACName,MolecularFormula,MolecularWeight,SMILES,ConnectivitySMILES,CanonicalSMILES,IsomericSMILES/JSON"
+    try:
+        res = await pubchem_request(
+            "POST",
+            f"compound/name/property/{_PUBCHEM_PROPS}/JSON",
+            data={"name": clean},
+        )
+    except PubChemServiceError as exc:
+        logger.warning("PubChem name search unavailable for '%s': %s", clean, exc)
+        return ResolveResponse(
+            found=False,
+            status="provider_unavailable",
+            query=clean,
+            input_classification=classification,
+            message=f"PubChem name search failed: {str(exc)}",
+        )
 
-    async with httpx.AsyncClient(timeout=min(settings.PUBCHEM_TIMEOUT_SECONDS, 8)) as client:
-        try:
-            res = await client.get(url, headers=headers)
-            if res.status_code == 200:
-                data = res.json()
-                props = data.get("PropertyTable", {}).get("Properties", [])
+    if res.status_code in (400, 404):
+        return ResolveResponse(
+            found=False,
+            status="not_found",
+            query=clean,
+            input_classification=classification,
+            message=f"Chemical '{clean}' not found.",
+        )
 
-                candidates: List[CandidateMatch] = []
-                for p in props:
-                    cid = p.get("CID")
-                    if not cid:
-                        continue
-                    t = p.get("Title") or ""
-                    iup = p.get("IUPACName") or ""
-                    s = p.get("SMILES") or p.get("ConnectivitySMILES") or p.get("CanonicalSMILES") or p.get("IsomericSMILES")
+    try:
+        data = res.json()
+    except ValueError as exc:
+        logger.warning("Invalid JSON from PubChem name search for '%s': %s", clean, exc)
+        return ResolveResponse(
+            found=False,
+            status="provider_unavailable",
+            query=clean,
+            input_classification=classification,
+            message="PubChem returned an invalid response.",
+        )
 
-                    # Verify legitimate name match to avoid random dye codes or catalog entries
-                    if not _is_legitimate_name_match(clean, t, iup):
-                        continue
+    props = data.get("PropertyTable", {}).get("Properties", [])
 
-                    candidates.append(
-                        CandidateMatch(
-                            candidate_id=f"pubchem-{cid}",
-                            title=t or iup or f"CID {cid}",
-                            formula=p.get("MolecularFormula"),
-                            molecular_weight=float(p.get("MolecularWeight", 0.0)),
-                            smiles=s,
-                            cid=cid,
-                            source="pubchem",
-                            match_type="exact" if t.lower() == clean.lower() else "synonym",
-                            description=f"PubChem CID {cid}",
-                        )
-                    )
+    candidates: List[CandidateMatch] = []
+    for p in props:
+        cid = p.get("CID")
+        if not cid:
+            continue
+        t = p.get("Title") or ""
+        iup = p.get("IUPACName") or ""
+        s = p.get("SMILES") or p.get("ConnectivitySMILES") or p.get("CanonicalSMILES") or p.get("IsomericSMILES")
 
-                if not candidates:
-                    return ResolveResponse(
-                        found=False,
-                        status="not_found",
-                        query=clean,
-                        input_classification=classification,
-                        message=f"Chemical '{clean}' not found or unrecognized.",
-                    )
+        # Verify legitimate name match to avoid random dye codes or catalog entries
+        if not _is_legitimate_name_match(clean, t, iup):
+            continue
 
-                if selected_candidate_id:
-                    for cand in candidates:
-                        if cand.candidate_id == selected_candidate_id or str(cand.cid) == str(selected_candidate_id):
-                            return await resolve_pubchem_cid(cand.cid)
-
-                if len(candidates) == 1 or candidates[0].title.lower() == clean.lower():
-                    return await resolve_pubchem_cid(candidates[0].cid)
-
-                return ResolveResponse(
-                    found=False,
-                    status="ambiguous",
-                    query=clean,
-                    input_classification=classification,
-                    candidates=candidates[:8],
-                    message=f"Multiple chemicals match '{clean}'. Please select the intended chemical.",
-                )
-        except Exception as exc:
-            return ResolveResponse(
-                found=False,
-                status="provider_unavailable",
-                query=clean,
-                input_classification=classification,
-                message=f"PubChem name search failed: {str(exc)}",
+        candidates.append(
+            CandidateMatch(
+                candidate_id=f"pubchem-{cid}",
+                title=t or iup or f"CID {cid}",
+                formula=p.get("MolecularFormula"),
+                molecular_weight=float(p.get("MolecularWeight", 0.0)),
+                smiles=s,
+                cid=cid,
+                source="pubchem",
+                match_type="exact" if t.lower() == clean.lower() else "synonym",
+                description=f"PubChem CID {cid}",
             )
+        )
+
+    if not candidates:
+        return ResolveResponse(
+            found=False,
+            status="not_found",
+            query=clean,
+            input_classification=classification,
+            message=f"Chemical '{clean}' not found or unrecognized.",
+        )
+
+    if selected_candidate_id:
+        for cand in candidates:
+            if cand.candidate_id == selected_candidate_id or str(cand.cid) == str(selected_candidate_id):
+                return await resolve_pubchem_cid(cand.cid)
+
+    if len(candidates) == 1:
+        return await resolve_pubchem_cid(candidates[0].cid)
+    for cand in candidates:
+        if cand.title.lower() == clean.lower():
+            return await resolve_pubchem_cid(cand.cid)
 
     return ResolveResponse(
         found=False,
-        status="not_found",
+        status="ambiguous",
         query=clean,
         input_classification=classification,
-        message=f"Chemical '{clean}' not found.",
+        candidates=candidates[:8],
+        message=f"Multiple chemicals match '{clean}'. Please select the intended chemical.",
     )
 
 
@@ -756,19 +830,26 @@ async def resolve_smiles(
     if val.valid and val.canonicalSmiles:
         # Check PubChem PUG REST for verified CID to prioritize PubChem3D database conformer
         cid = None
+        warnings: List[str] = []
         if settings.PUBCHEM_ENABLED:
             try:
-                import urllib.parse
-                url = f"{settings.PUBCHEM_BASE_URL}/compound/smiles/{urllib.parse.quote(val.canonicalSmiles)}/cids/JSON"
-                headers = {"User-Agent": "MolecularReactionWorkbench/1.0"}
-                async with httpx.AsyncClient(timeout=2.5) as client:
-                    resp = await client.get(url, headers=headers)
-                    if resp.status_code == 200:
+                resp = await pubchem_request(
+                    "POST",
+                    "compound/smiles/cids/JSON",
+                    data={"smiles": val.canonicalSmiles},
+                    timeout=min(settings.PUBCHEM_TIMEOUT_SECONDS, 5.0),
+                )
+                if resp.status_code == 200:
+                    try:
                         cids = resp.json().get("IdentifierList", {}).get("CID", [])
                         if cids:
                             cid = cids[0]
-            except Exception:
-                pass
+                    except ValueError as exc:
+                        logger.warning("Invalid JSON from PubChem SMILES CID lookup for '%s': %s", val.canonicalSmiles, exc)
+                        warnings.append("PubChem CID lookup returned an invalid response; using local 3D generation.")
+            except PubChemServiceError as exc:
+                logger.warning("PubChem SMILES CID lookup unavailable for '%s': %s", val.canonicalSmiles, exc)
+                warnings.append(f"PubChem CID lookup temporarily unavailable ({exc}); using local 3D generation.")
 
         conf_req = ConformerRequest(
             cid=cid,
@@ -793,6 +874,7 @@ async def resolve_smiles(
             ),
             structure=conf_res.structure,
             message=f"Conformer generated via {conf_res.provider} ({conf_res.method})",
+            warnings=warnings,
         )
 
     return ResolveResponse(
@@ -833,32 +915,42 @@ async def resolve_compound(
         if selected_candidate_id.startswith("pubchem-") or selected_candidate_id.isdigit():
             cid_clean = selected_candidate_id.replace("pubchem-", "")
             resp = await resolve_pubchem_cid(cid_clean)
-            _LOOKUP_CACHE[cache_key] = resp
+            if resp.status != "provider_unavailable":
+                _LOOKUP_CACHE[cache_key] = resp
             return resp
         elif selected_candidate_id.startswith("saved-"):
-            saved_id = selected_candidate_id.replace("saved-", "")
-            saved_entry = find_in_saved(saved_id)
-            if saved_entry:
-                raw_struct = saved_entry.get("structure")
-                struct = MolecularStructurePayload(**raw_struct) if raw_struct else None
-                resp = ResolveResponse(
-                    found=True,
-                    status="resolved",
+            saved_entry = find_in_saved(selected_candidate_id)
+            if not saved_entry:
+                return ResolveResponse(
+                    found=False,
+                    status="not_found",
                     query=clean_query,
                     input_classification=classification,
-                    resolved=ResolvedMolecule(
-                        canonicalSmiles=saved_entry.get("smiles"),
-                        molecularFormula=saved_entry.get("formula"),
-                        molecularWeight=struct.molecularWeight if struct else 0.0,
-                        iupacName=f"{saved_entry.get('name')} [Saved]",
-                        source="saved-store",
-                        sourceId=saved_entry.get("id"),
-                    ),
-                    structure=struct,
-                    message=f"Retrieved from persistent library ({saved_entry.get('name')})",
+                    message=f"Saved compound '{selected_candidate_id}' was not found.",
                 )
-                _LOOKUP_CACHE[cache_key] = resp
-                return resp
+            raw_struct = saved_entry.get("structure")
+            try:
+                struct = MolecularStructurePayload(**raw_struct) if raw_struct else None
+            except Exception:
+                struct = None
+            resp = ResolveResponse(
+                found=True,
+                status="resolved",
+                query=clean_query,
+                input_classification=classification,
+                resolved=ResolvedMolecule(
+                    canonicalSmiles=saved_entry.get("smiles"),
+                    molecularFormula=saved_entry.get("formula"),
+                    molecularWeight=struct.molecularWeight if struct else 0.0,
+                    iupacName=f"{saved_entry.get('name')} [Saved]",
+                    source="saved_store",
+                    sourceId=saved_entry.get("id"),
+                ),
+                structure=struct,
+                message=f"Retrieved from persistent library ({saved_entry.get('name')})",
+            )
+            _LOOKUP_CACHE[cache_key] = resp
+            return resp
 
     norm = clean_query.lower()
     norm_no_brackets = norm.replace("[", "").replace("]", "")
@@ -966,25 +1058,29 @@ async def resolve_compound(
     # 5. PubChem CID query
     if classification.input_type == "pubchem_cid":
         resp = await resolve_pubchem_cid(classification.normalized_query)
-        _LOOKUP_CACHE[cache_key] = resp
+        if resp.status != "provider_unavailable" and not resp.warnings:
+            _LOOKUP_CACHE[cache_key] = resp
         return resp
 
     # 6. SMILES query
     if classification.input_type == "smiles":
         resp = await resolve_smiles(clean_query, classification)
-        _LOOKUP_CACHE[cache_key] = resp
+        if resp.status != "provider_unavailable" and not resp.warnings:
+            _LOOKUP_CACHE[cache_key] = resp
         return resp
 
     # 7. Molecular Formula query
     if classification.input_type == "molecular_formula":
         resp = await resolve_formula(clean_query, classification, selected_candidate_id)
-        _LOOKUP_CACHE[cache_key] = resp
+        if resp.status != "provider_unavailable" and not resp.warnings:
+            _LOOKUP_CACHE[cache_key] = resp
         return resp
 
     # 8. Chemical Name query
     if classification.input_type == "chemical_name":
         resp = await resolve_chemical_name(clean_query, classification, selected_candidate_id)
-        _LOOKUP_CACHE[cache_key] = resp
+        if resp.status != "provider_unavailable" and not resp.warnings:
+            _LOOKUP_CACHE[cache_key] = resp
         return resp
 
     # Fallback
@@ -1003,6 +1099,53 @@ async def resolve_compound(
 # 6. Suggestions Autocomplete Pipeline
 # ---------------------------------------------------------------------------
 
+async def _fetch_pubchem_autocomplete(query: str, limit: int = 8) -> List[str]:
+    """Fetch compound name suggestions from PubChem Autocomplete API with caching and safe fallback."""
+    clean = query.strip()
+    if not settings.PUBCHEM_ENABLED or len(clean) < _AUTOCOMPLETE_MIN_CHARS:
+        return []
+    if clean.isdigit() or clean.lower().startswith("inchi=") or any(ch in clean for ch in "=#@/\\"):
+        return []
+
+    cache_key = f"{clean.lower()}:{limit}"
+    if cache_key in _AUTOCOMPLETE_CACHE:
+        return _AUTOCOMPLETE_CACHE[cache_key]
+
+    try:
+        resp = await pubchem_request(
+            "GET",
+            f"compound/{quote(clean, safe='')}/json",
+            base_url=settings.PUBCHEM_AUTOCOMPLETE_URL,
+            params={"limit": max(1, min(limit, 20))},
+            timeout=3.0,
+            max_retries=0,
+        )
+    except PubChemServiceError as exc:
+        logger.debug("PubChem autocomplete unavailable for '%s': %s", clean, exc)
+        return []
+
+    if resp.status_code in (400, 404):
+        _AUTOCOMPLETE_CACHE[cache_key] = []
+        return []
+
+    if resp.status_code != 200:
+        return []
+
+    try:
+        raw_terms = resp.json().get("dictionary_terms", {}).get("compound", [])
+    except ValueError as exc:
+        logger.warning("Invalid JSON from PubChem autocomplete for '%s': %s", clean, exc)
+        return []
+
+    if not isinstance(raw_terms, list):
+        return []
+
+    terms = [t.strip() for t in raw_terms if isinstance(t, str) and t.strip()]
+    trimmed = terms[:limit]
+    _AUTOCOMPLETE_CACHE[cache_key] = trimmed
+    return trimmed
+
+
 async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[str, Any]]:
     """Instant autocomplete suggestions carrying structured chemical identity objects."""
     q = query.strip().lower()
@@ -1011,6 +1154,13 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
 
     results: List[Dict[str, Any]] = []
     seen = set()
+    seen_names = set()
+
+    def _record_name(item: Dict[str, Any]) -> None:
+        for field in ("name", "chemicalName"):
+            val = item.get(field)
+            if isinstance(val, str) and val.strip():
+                seen_names.add(val.strip().lower())
 
     # 1. Saved store
     for s in get_all_saved():
@@ -1021,24 +1171,26 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
             key = f"saved:{s['formula'].lower()}:{s['name'].lower()}"
             if key not in seen:
                 seen.add(key)
-                results.append({
+                entry = {
                     "id": s["id"],
-                    "candidate_id": f"saved-{s['id']}",
+                    "candidate_id": s["id"],
                     "displayLabel": s["name"],
                     "chemicalName": s["name"],
                     "molecularFormula": s["formula"],
                     "canonicalSmiles": s["smiles"],
                     "pubchemCID": None,
-                    "source": "saved-store",
+                    "source": "saved_store",
                     "symbol": s["formula"],
                     "formula": s["formula"],
                     "name": s["name"],
                     "bn": s.get("equation") or "সংরক্ষিত যৌগ",
                     "category": "Saved Compound",
-                    "mw": s.get("structure", {}).get("molecularWeight", 0.0),
+                    "mw": (s.get("structure") or {}).get("molecularWeight", 0.0),
                     "smiles": s["smiles"],
                     "isSaved": True,
-                })
+                }
+                _record_name(entry)
+                results.append(entry)
 
     # 2. Curated Common Compounds (Aspirin, Methane, Water, Ethanol, etc.)
     for comp in COMMON_COMPOUNDS:
@@ -1046,7 +1198,7 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
             key = f"common:{comp['cid']}"
             if key not in seen:
                 seen.add(key)
-                results.append({
+                entry = {
                     "id": str(comp["cid"]),
                     "candidate_id": f"pubchem-{comp['cid']}",
                     "displayLabel": f"{comp['name']} ({comp['formula']})",
@@ -1062,7 +1214,9 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
                     "category": comp["category"],
                     "mw": comp["mw"],
                     "smiles": comp["smiles"],
-                })
+                }
+                _record_name(entry)
+                results.append(entry)
 
     # 3. Radicals
     for k, rad in RADICAL_LIBRARY.items():
@@ -1070,7 +1224,7 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
             key = f"rad:{rad['formula']}"
             if key not in seen:
                 seen.add(key)
-                results.append({
+                entry = {
                     "id": rad["formula"],
                     "candidate_id": f"rad-{rad['formula'].lower()}",
                     "displayLabel": f"{rad['name']} ({rad['formula']})",
@@ -1087,7 +1241,9 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
                     "mw": rad["mw"],
                     "smiles": rad["smiles"],
                     "hasLegalCombinations": True,
-                })
+                }
+                _record_name(entry)
+                results.append(entry)
 
     # 4. Elements
     for elem in PERIODIC_TABLE:
@@ -1096,7 +1252,7 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
             key = f"elem:{elem['symbol']}"
             if key not in seen:
                 seen.add(key)
-                results.append({
+                entry = {
                     "id": elem["symbol"],
                     "candidate_id": f"elem-{elem['symbol'].lower()}",
                     "displayLabel": f"{elem['name']} ({elem['symbol']})",
@@ -1112,6 +1268,36 @@ async def search_molecule_suggestions(query: str, limit: int = 8) -> List[Dict[s
                     "category": "Element",
                     "mw": elem["mass"],
                     "smiles": elem["smiles"],
-                })
+                }
+                _record_name(entry)
+                results.append(entry)
+
+    # 5. Live PubChem Autocomplete fallback/enrichment when local matches < limit
+    if len(results) < limit:
+        ac_terms = await _fetch_pubchem_autocomplete(query.strip(), limit=limit)
+        for term in ac_terms:
+            term_lower = term.lower()
+            if term_lower in seen_names:
+                continue
+            seen_names.add(term_lower)
+            results.append({
+                "id": f"pubchem-ac-{term_lower}",
+                "candidate_id": None,
+                "displayLabel": term,
+                "chemicalName": term,
+                "molecularFormula": None,
+                "canonicalSmiles": None,
+                "pubchemCID": None,
+                "source": "pubchem-autocomplete",
+                "symbol": None,
+                "formula": None,
+                "name": term,
+                "bn": None,
+                "category": "PubChem",
+                "mw": None,
+                "smiles": None,
+            })
+            if len(results) >= limit:
+                break
 
     return results[:limit]

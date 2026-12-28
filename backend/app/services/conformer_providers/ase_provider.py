@@ -8,7 +8,7 @@ Docs: https://wiki.fysik.dtu.dk/ase/
 import datetime
 import math
 import uuid
-from typing import Optional, List, Set, Tuple
+from typing import List, Set
 from app.core.config import settings
 from app.schemas.molecular import (
     MolecularStructurePayload,
@@ -18,6 +18,7 @@ from app.schemas.molecular import (
     BondRecord,
     ConformerRequest,
 )
+from app.services.chemistry.elements import parse_formula_with_charge
 from app.services.conformer_providers.base import ConformerResult
 
 try:
@@ -26,13 +27,14 @@ try:
     from ase.calculators.emt import EMT
     from ase.optimize import BFGS
     ASE_INSTALLED = True
-    ASE_VERSION = getattr(ase, "__version__", "3.29.0")
+    ASE_VERSION = getattr(ase, "__version__", "unknown")
 except ImportError:
     ASE_INSTALLED = False
     ASE_VERSION = "none"
 
 # Documented elements for which ASE's built-in EMT (Effective Medium Theory) is parameterised
 EMT_SUPPORTED_ELEMENTS: Set[str] = {"Al", "Cu", "Ag", "Au", "Ni", "Pd", "Pt"}
+MAX_CLUSTER_ATOMS = 64
 
 
 class ASECalculatorProvider:
@@ -44,23 +46,40 @@ class ASECalculatorProvider:
     async def is_available(self) -> bool:
         return settings.ASE_ENABLED and ASE_INSTALLED and self.supported_calculator == "emt"
 
-    def parse_elements_from_formula_or_smiles(self, text: str) -> List[str]:
-        """Extract atomic symbols accounting for numbers e.g. Cu2 -> ['Cu', 'Cu']."""
-        import re
-        tokens = re.findall(r"([A-Z][a-z]?)(\d*)", text.replace("[", "").replace("]", ""))
-        atoms: List[str] = []
-        for sym, count_str in tokens:
-            count = int(count_str) if count_str else 1
-            for _ in range(count):
-                atoms.append(sym)
-        return atoms
+    def _parse_neutral_cluster_elements(self, request: ConformerRequest) -> List[str]:
+        """Parse neutral pure-metal formula/cluster input safely; reject ions, salts, and oversized clusters."""
+        # Reject multi-component salts or charged species explicitly
+        for raw in (request.smiles or "", request.formula or ""):
+            if "." in raw or "+" in raw or "-" in raw:
+                return []
+
+        formula = (request.formula or "").strip()
+        smiles = (request.smiles or "").strip()
+        target = formula or (smiles.replace("[", "").replace("]", "") if smiles and not any(c in smiles for c in "=#@()\\/") else "")
+        if not target:
+            return []
+
+        parsed = parse_formula_with_charge(target)
+        if parsed is None:
+            return []
+        counts, charge = parsed
+        if charge != 0:
+            return []
+
+        total_atoms = sum(counts.values())
+        if total_atoms <= 0 or total_atoms > MAX_CLUSTER_ATOMS:
+            return []
+
+        elements: List[str] = []
+        for sym, cnt in counts.items():
+            elements.extend([sym] * cnt)
+        return elements
 
     async def can_handle(self, request: ConformerRequest) -> bool:
         if not await self.is_available():
             return False
 
-        target = request.formula or request.smiles or ""
-        elements = self.parse_elements_from_formula_or_smiles(target)
+        elements = self._parse_neutral_cluster_elements(request)
         if not elements:
             return False
 
@@ -76,14 +95,14 @@ class ASECalculatorProvider:
                 error="ASE provider is disabled or no supported calculator is installed.",
             )
 
-        target = request.formula or request.smiles or ""
-        elements = self.parse_elements_from_formula_or_smiles(target)
+        target = (request.formula or request.smiles or "").strip()
+        elements = self._parse_neutral_cluster_elements(request)
         if not elements:
             return ConformerResult(
                 success=False,
                 provider=self.name,
                 method="ASE",
-                error="Could not parse elemental composition for ASE calculation.",
+                error=f"Input is not a valid neutral EMT metal cluster (max {MAX_CLUSTER_ATOMS} atoms; ions/salts rejected).",
             )
 
         unsupported = [e for e in elements if e not in EMT_SUPPORTED_ELEMENTS]

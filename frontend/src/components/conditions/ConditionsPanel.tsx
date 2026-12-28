@@ -35,18 +35,21 @@ export const ConditionsPanel: React.FC<ConditionsPanelProps> = ({ conditions, on
             <input
               type="number"
               value={conditions.temperature?.value ?? 25}
-              onChange={(e) =>
+              onChange={(e) => {
+                const parsed = parseFloat(e.target.value);
                 onChange({
                   ...conditions,
                   temperature: {
-                    value: parseFloat(e.target.value) || 0,
-                    unit: "C",
+                    value: Number.isNaN(parsed) ? 0 : parsed,
+                    unit: conditions.temperature?.unit ?? "C",
                   },
-                })
-              }
+                });
+              }}
               className="w-full bg-transparent text-xs text-zinc-900 dark:text-white focus:outline-none font-mono"
             />
-            <span className="text-xs text-zinc-500 font-mono">°C</span>
+            <span className="text-xs text-zinc-500 font-mono">
+              {conditions.temperature?.unit === "K" ? "K" : "°C"}
+            </span>
           </div>
         </div>
 
@@ -108,15 +111,16 @@ export const ConditionsPanel: React.FC<ConditionsPanelProps> = ({ conditions, on
                 <input
                   type="number"
                   value={conditions.pressure?.value ?? 1.0}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const parsed = parseFloat(e.target.value);
                     onChange({
                       ...conditions,
                       pressure: {
-                        value: parseFloat(e.target.value) || 1.0,
-                        unit: "atm",
+                        value: Number.isNaN(parsed) ? 1.0 : parsed,
+                        unit: conditions.pressure?.unit ?? "atm",
                       },
-                    })
-                  }
+                    });
+                  }}
                   className="w-full bg-transparent text-xs text-zinc-900 dark:text-white focus:outline-none font-mono"
                 />
                 <span className="text-[11px] text-zinc-400 font-mono">atm</span>

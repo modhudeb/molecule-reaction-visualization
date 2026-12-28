@@ -106,9 +106,20 @@ export function App() {
   // Toast notifications
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const presetRequestIdRef = useRef(0);
+  const jobUnsubRef = useRef<(() => void) | null>(null);
+  const toastSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (jobUnsubRef.current) {
+        jobUnsubRef.current();
+        jobUnsubRef.current = null;
+      }
+    };
+  }, []);
 
   const addToast = (type: "success" | "error" | "info", title: string, message: string) => {
-    const id = Date.now().toString();
+    const id = `${Date.now()}-${++toastSeqRef.current}`;
     setToasts((prev) => [...prev, { id, type, title, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -127,7 +138,6 @@ export function App() {
       displayName: pr.name,
       inputType: "smiles",
       inputValue: pr.smiles,
-      formula: pr.formula,
       coefficient: 1,
       isValid: true,
     }));
@@ -142,9 +152,12 @@ export function App() {
     await Promise.all(
       preset.reactants.map(async (pr, idx) => {
         try {
+          const cidQuery = pr.candidate_id?.startsWith("pubchem-")
+            ? pr.candidate_id.replace("pubchem-", "")
+            : pr.candidate_id;
           const res = await api.resolveMolecule(
-            pr.candidate_id || pr.smiles,
-            pr.candidate_id ? "pubchem_cid" : "smiles",
+            cidQuery || pr.smiles,
+            cidQuery ? "cid" : "smiles",
             pr.candidate_id
           );
           if (presetRequestIdRef.current !== currentReqId) return;
@@ -182,7 +195,14 @@ export function App() {
                 )
               );
             }
-          } catch {}
+          } catch {
+            if (presetRequestIdRef.current === currentReqId) {
+              setReactants((curr) =>
+                curr.map((r, i) => (i === idx ? { ...r, isValid: false } : r))
+              );
+              addToast("error", "Preset Lookup Failed", `Could not load ${pr.name}.`);
+            }
+          }
         }
       })
     );
@@ -247,16 +267,23 @@ export function App() {
         events: [],
       });
 
-      api.subscribeToJob(
+      if (jobUnsubRef.current) {
+        jobUnsubRef.current();
+        jobUnsubRef.current = null;
+      }
+
+      jobUnsubRef.current = api.subscribeToJob(
         submission.jobId,
         (progress) => setActiveJob(progress),
         (finalResult) => {
+          jobUnsubRef.current = null;
           setActiveJob(null);
           setIsSubmitting(false);
           setResult(finalResult);
           addToast("success", "Simulation Completed", finalResult.mechanismName || "Reaction pathway computed.");
         },
         (errorMsg) => {
+          jobUnsubRef.current = null;
           setActiveJob(null);
           setIsSubmitting(false);
           addToast("error", "Simulation Error", errorMsg);
@@ -270,6 +297,10 @@ export function App() {
   };
 
   const handleCancelSimulation = () => {
+    if (jobUnsubRef.current) {
+      jobUnsubRef.current();
+      jobUnsubRef.current = null;
+    }
     if (activeJob) {
       api.cancelJob(activeJob.jobId).catch(() => {});
     }
@@ -278,30 +309,40 @@ export function App() {
   };
 
   const handleResetWorkbench = () => {
+    if (jobUnsubRef.current) {
+      jobUnsubRef.current();
+      jobUnsubRef.current = null;
+    }
+    setIsSubmitting(false);
     setResult(null);
     setActiveJob(null);
     handleSelectPreset(PRESET_REACTIONS[0]);
   };
 
   const handleRetry3DForCurrent = async () => {
-    const current = reactants[selected3DIndex];
+    const currentIdx = selected3DIndex;
+    const current = reactants[currentIdx];
     if (!current) return;
+    const targetInputId = current.inputId;
+    const reqId = presetRequestIdRef.current;
     const target = current.resolved?.canonicalSmiles || current.inputValue;
     if (!target) return;
     try {
       const res = await api.resolveMolecule(target, "auto");
+      if (presetRequestIdRef.current !== reqId) return;
       if (res.structure) {
         setReactants((prev) =>
-          prev.map((r, i) =>
-            i === selected3DIndex
+          prev.map((r) =>
+            r.inputId === targetInputId
               ? { ...r, structure: res.structure, resolved: res.resolved }
               : r
           )
         );
         addToast("success", "3D Regenerated", `Successfully generated 3D structure for ${current.displayName || target}`);
       }
-    } catch (e: any) {
-      addToast("error", "3D Retry Failed", e.message || "Could not generate 3D conformer");
+    } catch (e: unknown) {
+      if (presetRequestIdRef.current !== reqId) return;
+      addToast("error", "3D Retry Failed", e instanceof Error ? e.message : "Could not generate 3D conformer");
     }
   };
 
@@ -328,24 +369,45 @@ export function App() {
         onClose={() => setSketcherOpen(false)}
         lang={lang}
         onApply={(smiles, name) => {
-          const updated = [...reactants];
-          updated[sketcherTargetIdx] = {
-            ...updated[sketcherTargetIdx],
-            inputValue: smiles,
-            displayName: name || updated[sketcherTargetIdx].displayName,
-          };
-          setReactants(updated);
-          api.resolveMolecule(smiles).then((res) => {
-            if (res.structure) {
-              setReactants((curr) =>
-                curr.map((r, idx) =>
-                  idx === sketcherTargetIdx
-                    ? { ...r, structure: res.structure, resolved: res.resolved, isValid: true }
-                    : r
-                )
+          const targetIdx = sketcherTargetIdx;
+          const targetInputId = reactants[targetIdx]?.inputId;
+          const reqId = presetRequestIdRef.current;
+          setReactants((curr) =>
+            curr.map((r, idx) =>
+              idx === targetIdx
+                ? {
+                    ...r,
+                    inputValue: smiles,
+                    displayName: name || r.displayName,
+                    structure: undefined,
+                    resolved: undefined,
+                    isValid: undefined,
+                  }
+                : r
+            )
+          );
+          api
+            .resolveMolecule(smiles, "smiles")
+            .then((res) => {
+              if (presetRequestIdRef.current !== reqId) return;
+              if (res.structure) {
+                setReactants((curr) =>
+                  curr.map((r) =>
+                    r.inputId === targetInputId
+                      ? { ...r, structure: res.structure, resolved: res.resolved, isValid: true }
+                      : r
+                  )
+                );
+              }
+            })
+            .catch((err: unknown) => {
+              if (presetRequestIdRef.current !== reqId) return;
+              addToast(
+                "error",
+                "Sketch Resolution Failed",
+                err instanceof Error ? err.message : "Could not resolve sketched SMILES."
               );
-            }
-          });
+            });
           addToast("success", "Structure Applied", smiles);
         }}
       />

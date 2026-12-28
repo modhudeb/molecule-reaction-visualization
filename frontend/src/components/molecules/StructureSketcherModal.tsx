@@ -149,13 +149,29 @@ export const StructureSketcherModal: React.FC<StructureSketcherModalProps> = ({
     });
   }, [isOpen, atoms, bonds, dragStartAtomId, currentMousePos]);
 
+  useEffect(() => {
+    if (!isOpen || dragStartAtomId === null) return;
+    const onWinMouseUp = () => setDragStartAtomId(null);
+    window.addEventListener("mouseup", onWinMouseUp);
+    return () => window.removeEventListener("mouseup", onWinMouseUp);
+  }, [isOpen, dragStartAtomId]);
+
   if (!isOpen) return null;
+
+  const getCanvasCoords = (e: { clientX: number; clientY: number }) => {
+    const canvas = canvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
+    };
+  };
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = getCanvasCoords(e);
 
     const clickedAtom = atoms.find((a) => Math.hypot(a.x - x, a.y - y) <= 18);
 
@@ -174,8 +190,7 @@ export const StructureSketcherModal: React.FC<StructureSketcherModalProps> = ({
 
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    setCurrentMousePos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    setCurrentMousePos(getCanvasCoords(e));
   };
 
   const handleCanvasMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -184,9 +199,7 @@ export const StructureSketcherModal: React.FC<StructureSketcherModalProps> = ({
       return;
     }
 
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = getCanvasCoords(e);
     const targetAtom = atoms.find((a) => Math.hypot(a.x - x, a.y - y) <= 20);
 
     if (targetAtom && targetAtom.id !== dragStartAtomId) {
@@ -251,19 +264,80 @@ export const StructureSketcherModal: React.FC<StructureSketcherModalProps> = ({
 
   const deriveSmiles = (): string => {
     if (atoms.length === 0) return "";
-    if (atoms.length === 6 && bonds.length === 6 && atoms.every((a) => a.element === "C")) {
-      return "c1ccccc1";
-    }
-    if (atoms.length === 5 && bonds.length === 5 && atoms.every((a) => a.element === "C")) {
-      return "C1=CCC=C1";
-    }
-    if (atoms.length === 3 && atoms.some((a) => a.element === "O")) {
-      return "CCO";
-    }
-    if (atoms.length === 4 && atoms.filter((a) => a.element === "O").length === 2) {
-      return "CC(=O)O";
-    }
-    return atoms.map((a) => a.element).join("");
+    // Build adjacency list from actual drawn atoms & bonds
+    const adj = new Map<number, { to: number; order: number }[]>();
+    atoms.forEach((a) => adj.set(a.id, []));
+    bonds.forEach((b) => {
+      if (adj.has(b.from) && adj.has(b.to)) {
+        adj.get(b.from)!.push({ to: b.to, order: b.order });
+        adj.get(b.to)!.push({ to: b.from, order: b.order });
+      }
+    });
+    const byId = new Map(atoms.map((a) => [a.id, a]));
+    const visited = new Set<number>();
+    const onStack = new Map<number, number>();
+    const ringPairs = new Map<string, number>();
+    let nextRing = 1;
+
+    const bondSymbol = (order: number) => (order === 2 ? "=" : order === 3 ? "#" : "");
+    const edgeKey = (u: number, v: number) => (u < v ? `${u}-${v}` : `${v}-${u}`);
+
+    // Pass 1: discover ring-closure edges via DFS
+    const findRings = (u: number, parent: number | null) => {
+      visited.add(u);
+      onStack.set(u, 1);
+      for (const { to } of adj.get(u) || []) {
+        if (to === parent) continue;
+        if (!visited.has(to)) {
+          findRings(to, u);
+        } else if (onStack.has(to)) {
+          const key = edgeKey(u, to);
+          if (!ringPairs.has(key) && nextRing <= 9) {
+            ringPairs.set(key, nextRing++);
+          }
+        }
+      }
+      onStack.delete(u);
+    };
+    atoms.forEach((a) => {
+      if (!visited.has(a.id)) findRings(a.id, null);
+    });
+
+    // Pass 2: serialize DFS spanning tree with ring closures & branches
+    const emitted = new Set<number>();
+    const emitNode = (u: number, parent: number | null): string => {
+      emitted.add(u);
+      const atom = byId.get(u)!;
+      const ORGANIC_SUBSET = new Set(["B", "C", "N", "O", "P", "S", "F", "Cl", "Br", "I"]);
+      let out = ORGANIC_SUBSET.has(atom.element) ? atom.element : `[${atom.element}]`;
+
+      // Append any ring closures touching this node
+      const closures: string[] = [];
+      const children: { to: number; order: number }[] = [];
+      for (const edge of adj.get(u) || []) {
+        if (edge.to === parent) continue;
+        const rNum = ringPairs.get(edgeKey(u, edge.to));
+        if (rNum !== undefined) {
+          closures.push(`${bondSymbol(edge.order)}${rNum}`);
+        } else if (!emitted.has(edge.to)) {
+          children.push(edge);
+        }
+      }
+      out += closures.join("");
+
+      children.forEach((child, idx) => {
+        if (emitted.has(child.to)) return;
+        const branch = `${bondSymbol(child.order)}${emitNode(child.to, u)}`;
+        out += idx < children.length - 1 ? `(${branch})` : branch;
+      });
+      return out;
+    };
+
+    const fragments: string[] = [];
+    atoms.forEach((a) => {
+      if (!emitted.has(a.id)) fragments.push(emitNode(a.id, null));
+    });
+    return fragments.join(".");
   };
 
   const handleApply = () => {

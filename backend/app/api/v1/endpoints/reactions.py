@@ -83,7 +83,7 @@ async def get_reaction_result(job_id: str):
 
     if job_status.status != "completed" or not job_status.result:
         raise HTTPException(
-            status_code=400,
+            status_code=409,
             detail=f"Job is currently in '{job_status.status}' state; results are only available once completed.",
         )
 
@@ -93,11 +93,16 @@ async def get_reaction_result(job_id: str):
 @router.post("/{job_id}/cancel")
 async def cancel_reaction_job(job_id: str):
     """Cancel an active reaction job."""
+    if not job_manager.get_job_status(job_id):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Reaction job '{job_id}' not found.",
+        )
     cancelled = job_manager.cancel_job(job_id)
     if not cancelled:
         raise HTTPException(
-            status_code=400,
-            detail="Job could not be cancelled (it may have already completed or was not found).",
+            status_code=409,
+            detail="Job could not be cancelled because it is already in a terminal state.",
         )
     return {"message": "Job cancellation requested.", "jobId": job_id}
 
@@ -105,7 +110,13 @@ async def cancel_reaction_job(job_id: str):
 @router.post("/{job_id}/retry", response_model=JobSubmissionResponse)
 async def retry_reaction_job(job_id: str):
     """Retry a failed or cancelled reaction job."""
-    resp = job_manager.retry_job(job_id)
+    try:
+        resp = job_manager.retry_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     if not resp:
         raise HTTPException(
             status_code=404,

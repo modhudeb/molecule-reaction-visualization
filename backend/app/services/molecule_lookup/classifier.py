@@ -17,61 +17,39 @@ import re
 from typing import Optional, List, Set
 from rdkit import Chem, rdBase
 from app.schemas.molecular import InputClassification, InputType
+from app.services.chemistry.elements import parse_formula_counts
 
 # Suppress stderr noise during validation checks
 rdBase.DisableLog("rdApp.error")
 rdBase.DisableLog("rdApp.warning")
 
-_pt = Chem.GetPeriodicTable()
-VALID_ELEMENTS: Set[str] = set()
-for i in range(1, 119):
-    try:
-        VALID_ELEMENTS.add(_pt.GetElementSymbol(i))
-    except Exception:
-        pass
-
 
 def parse_molecular_formula(raw: str) -> Optional[List[str]]:
-    """Parse and validate a molecular formula using the 118-element periodic table.
+    """Parse and validate a molecular formula using the shared ASE-backed parser.
 
     Validates:
-    - Element symbols: Every symbol must be in VALID_ELEMENTS.
-    - Counts and syntax: Valid stoichiometry and parentheses (e.g. Ca(OH)2, H2O, CuSO4, Fe2O3).
-    - Hill system grouping: Element symbols are not repeated outside parentheses (e.g. CCO is SMILES, not a formula).
+    - Element symbols: Every symbol must be in the 118-element periodic table.
+    - Counts and syntax: Valid stoichiometry, parentheses, hydrates, and optional trailing charges.
+    - Hill system grouping: Element symbols are not repeated outside parentheses within a segment
+      (e.g. CCO is SMILES, not a formula).
 
     Returns:
     - List of element symbols in order if valid, None if invalid.
     """
-    clean = raw.strip()
-    if not clean or " " in clean:
+    counts = parse_formula_counts(raw)
+    if not counts:
         return None
 
-    # Check for disallowed operators in a chemical formula
-    if any(ch in clean for ch in ["=", "#", "/", "@", chr(92), ":"]):
-        return None
+    # In Hill molecular formulas without parentheses, each element symbol appears only once
+    # per hydrate segment. If repeated (e.g. CCO or CCCCC), it is a structural condensed
+    # formula or SMILES, not a Hill formula.
+    for seg in re.split(r"[·.]", raw.strip()):
+        if "(" not in seg and ")" not in seg:
+            tokens = re.findall(r"([A-Z][a-z]?)", seg)
+            if len(tokens) != len(set(tokens)):
+                return None
 
-    # Strip valid non-element characters (digits, parentheses, charges)
-    stripped = re.sub(r"[\d\(\)\+\-\s]", "", clean)
-    if not stripped or not any(c.isupper() for c in clean):
-        return None
-
-    # Tokenize as [A-Z][a-z]?
-    tokens = re.findall(r"([A-Z][a-z]?)", clean)
-    if "".join(tokens) != stripped:
-        # Extra unparsed lowercase letters or invalid punctuation
-        return None
-
-    for sym in tokens:
-        if sym not in VALID_ELEMENTS:
-            return None
-
-    # In Hill molecular formulas without parentheses, each element symbol appears only once.
-    # If repeated (e.g. CCO or CCCCC), it is a structural condensed formula or SMILES, not a Hill formula.
-    if "(" not in clean and ")" not in clean:
-        if len(tokens) != len(set(tokens)):
-            return None
-
-    return tokens
+    return list(counts.keys())
 
 
 def is_malformed_formula_expression(clean: str) -> bool:

@@ -16,7 +16,7 @@ import {
   HelpCircle,
 } from "lucide-react";
 import { MolecularInput, LegalCombination, CandidateMatch, ResolveResponse } from "../../types";
-import { api } from "../../services/api";
+import { api, isAbortError } from "../../services/api";
 import { Language, translations } from "../../lib/i18n";
 
 type ResolutionStatus =
@@ -78,24 +78,42 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
   // Monotonically increasing request sequence ID & AbortController refs to prevent race conditions
   const requestIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const searchRequestIdRef = useRef<number>(0);
+  const searchAbortControllerRef = useRef<AbortController | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const debounceTimerRef = useRef<any>(null);
 
+  const cancelPendingSearch = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (searchAbortControllerRef.current) {
+      searchAbortControllerRef.current.abort();
+      searchAbortControllerRef.current = null;
+    }
+    searchRequestIdRef.current += 1;
+  }, []);
+
   const t = translations[lang];
 
-  // Sync internal rawInput and status if reactant props are updated externally (e.g. from Preset or Sketcher)
+  // Sync internal rawInput only when reactant.inputValue actually changes externally (e.g. Preset or Sketcher)
+  const prevExternalInputRef = useRef<string | undefined>(reactant.inputValue);
   useEffect(() => {
-    if (reactant.inputValue !== undefined && reactant.inputValue !== rawInput) {
+    const prevExternal = prevExternalInputRef.current;
+    prevExternalInputRef.current = reactant.inputValue;
+
+    if (reactant.inputValue !== undefined && reactant.inputValue !== prevExternal) {
       setRawInput(reactant.inputValue);
-    }
-    if (reactant.structure || reactant.resolved) {
-      setResolutionStatus("resolved");
-      setIsResolving(false);
-      setInputError(null);
-    } else if (!reactant.inputValue) {
-      setResolutionStatus("idle");
-      setIsResolving(false);
-      setInputError(null);
+      if (reactant.structure || reactant.resolved) {
+        setResolutionStatus("resolved");
+        setIsResolving(false);
+        setInputError(null);
+      } else if (!reactant.inputValue) {
+        setResolutionStatus("idle");
+        setIsResolving(false);
+        setInputError(null);
+      }
     }
   }, [reactant.inputValue, reactant.structure, reactant.resolved]);
 
@@ -113,16 +131,22 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (abortControllerRef.current) abortControllerRef.current.abort();
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      cancelPendingSearch();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      requestIdRef.current += 1;
     };
-  }, []);
+  }, [cancelPendingSearch]);
 
   // Centralized resolution function tied to exact request sequence ID
   const executeResolve = useCallback(
     async (queryToResolve: string, candidateId?: string, suggestionItem?: any) => {
       const trimmed = queryToResolve.trim();
       if (!trimmed) return;
+
+      cancelPendingSearch();
 
       // Abort any ongoing request
       if (abortControllerRef.current) {
@@ -150,7 +174,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
         );
 
         // Discard response if a newer request was dispatched in the meantime
-        if (currentReqId !== requestIdRef.current) {
+        if (currentReqId !== requestIdRef.current || controller.signal.aborted) {
           return;
         }
 
@@ -180,10 +204,9 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
 
           setIsRadicalFragment(isRad);
           if (isRad) {
-            const combs = await api.getLegalCombinations(formula.toLowerCase());
-            if (currentReqId === requestIdRef.current) {
-              setLegalCombinations(combs);
-            }
+            const combs = await api.getLegalCombinations(formula.toLowerCase(), controller.signal);
+            if (currentReqId !== requestIdRef.current || controller.signal.aborted) return;
+            setLegalCombinations(combs);
           } else {
             setLegalCombinations([]);
             setShowLegalCombinations(false);
@@ -208,12 +231,16 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
           });
         } else {
           // Check if valid local SMILES (e.g. CCO, C1CCCCC1)
-          const valRes = await api.validateSmiles(trimmed);
-          if (currentReqId !== requestIdRef.current) return;
+          const valRes = await api.validateSmiles(trimmed, controller.signal);
+          if (currentReqId !== requestIdRef.current || controller.signal.aborted) return;
 
           if (valRes.valid && valRes.canonicalSmiles && trimmed.length > 1) {
-            const conf = await api.generateConformer(valRes.canonicalSmiles);
-            if (currentReqId !== requestIdRef.current) return;
+            const conf = await api.generateConformer(
+              valRes.canonicalSmiles,
+              false,
+              controller.signal
+            );
+            if (currentReqId !== requestIdRef.current || controller.signal.aborted) return;
 
             setResolutionStatus("resolved");
             setIsRadicalFragment(false);
@@ -242,19 +269,22 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
             setInputError(res.message || valRes.errorMessage || "Chemical not found or invalid formula.");
           }
         }
-      } catch (err: any) {
-        if (err.name === "AbortError") return;
-        if (currentReqId === requestIdRef.current) {
-          setResolutionStatus("failed");
-          setInputError(err.message || "Chemical not found or invalid formula.");
-        }
+      } catch (err: unknown) {
+        if (isAbortError(err, controller.signal) || currentReqId !== requestIdRef.current) return;
+        const message =
+          err instanceof Error ? err.message : "Chemical not found or invalid formula.";
+        setResolutionStatus("failed");
+        setInputError(message || "Chemical not found or invalid formula.");
       } finally {
-        if (currentReqId === requestIdRef.current) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        if (currentReqId === requestIdRef.current && !controller.signal.aborted) {
           setIsResolving(false);
         }
       }
     },
-    [onUpdate, reactant]
+    [cancelPendingSearch, onUpdate, reactant]
   );
 
   // Handle typing in input with debounced autocompletion
@@ -264,19 +294,30 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
     setInputError(null);
     setWarningMessage(null);
     setHighlightedIndex(-1);
+    cancelPendingSearch();
 
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-    }
-
-    if (val.trim().length >= 1) {
+    const trimmed = val.trim();
+    if (trimmed.length >= 1) {
+      const searchReqId = searchRequestIdRef.current;
       debounceTimerRef.current = setTimeout(async () => {
+        debounceTimerRef.current = null;
+        const controller = new AbortController();
+        searchAbortControllerRef.current = controller;
         try {
-          const matches = await api.searchMolecules(val.trim());
+          const matches = await api.searchMolecules(trimmed, controller.signal);
+          if (searchReqId !== searchRequestIdRef.current || controller.signal.aborted) return;
           setSuggestions(matches);
           setShowSuggestions(matches.length > 0);
-        } catch {
+        } catch (err: unknown) {
+          if (isAbortError(err, controller.signal) || searchReqId !== searchRequestIdRef.current) {
+            return;
+          }
           setSuggestions([]);
+          setShowSuggestions(false);
+        } finally {
+          if (searchAbortControllerRef.current === controller) {
+            searchAbortControllerRef.current = null;
+          }
         }
       }, 200);
     } else {
@@ -303,6 +344,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
         return;
       } else if (e.key === "Escape") {
         e.preventDefault();
+        cancelPendingSearch();
         setShowSuggestions(false);
         setHighlightedIndex(-1);
         return;
@@ -450,7 +492,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
               const isHighlighted = idx === highlightedIndex;
               return (
                 <button
-                  key={sug.candidate_id || idx}
+                  key={sug.candidate_id || sug.id || idx}
                   role="option"
                   aria-selected={isHighlighted}
                   type="button"
@@ -471,7 +513,11 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
                     <div>
                       <div className="font-mono font-semibold text-zinc-900 dark:text-white">
                         {sug.formula || sug.symbol}
-                        <span className="font-sans font-normal text-zinc-500 dark:text-zinc-400 ml-1.5">
+                        <span
+                          className={`font-sans font-normal text-zinc-500 dark:text-zinc-400${
+                            sug.formula || sug.symbol ? " ml-1.5" : ""
+                          }`}
+                        >
                           {sug.name}
                         </span>
                       </div>
@@ -553,7 +599,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
             )}
           </div>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            3D structure rendered. An open valence has 1 unpaired electron. Explore stable saturated molecules below:
+            {reactant.structure?.is2dOnly ? "2D structure shown." : "Structure rendered."} An open valence has 1 unpaired electron. Explore stable saturated molecules below:
           </p>
 
           {showLegalCombinations && legalCombinations.length > 0 && (
@@ -635,7 +681,15 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
                   rel="noreferrer"
                   className="flex items-center space-x-0.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-white underline"
                 >
-                  <span>PubChem 3D</span>
+                  <span>
+                    {provenance.source === "cod"
+                      ? "COD Crystal"
+                      : provenance.source === "materials_project"
+                        ? "Materials Project"
+                        : provenance.source === "pubchem"
+                          ? "PubChem 3D"
+                          : "Source Record"}
+                  </span>
                   <ExternalLink className="w-2.5 h-2.5" />
                 </a>
               )}

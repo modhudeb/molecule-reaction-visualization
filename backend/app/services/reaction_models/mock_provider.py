@@ -40,10 +40,10 @@ class MockReactionModelProvider:
         return ProviderHealth(
             provider="mock",
             status="healthy",
-            modelName="Mock-Quantum-Kinetics-Engine",
+            modelName="Mock-Demo-Fixtures",
             version="1.0.0-mock",
             latencyMs=12.5,
-            message="Deterministic mock provider active with validated physical trajectories.",
+            message="Mock demo provider active (3 illustrative benchmark fixtures; no live DFT/ML reaction model).",
         )
 
     def _evaluate_conditions(
@@ -101,22 +101,22 @@ class MockReactionModelProvider:
                 name="Operating Temperature (T)",
                 value=round(t_kelvin, 1),
                 unit="K",
-                method="Experimental Input",
-                interpretation=f"Reaction simulated at {t_val}°{t_unit}." + (" High thermal activation." if t_kelvin > 320 else " Standard room thermal conditions.")
+                method="User Input",
+                interpretation=f"Condition set to {t_val}°{t_unit}." + (" Elevated temperature." if t_kelvin > 320 else " Ambient temperature.")
             ),
             ReactionMetric(
                 name="Operating Pressure (P)",
                 value=round(p_val, 2),
                 unit=p_unit,
-                method="Applied Pressure Chamber",
-                interpretation=f"Reaction environment pressure set to {p_val} {p_unit}."
+                method="User Input",
+                interpretation=f"Condition set to {p_val} {p_unit}."
             ),
             ReactionMetric(
                 name="Effective Activation Barrier (ΔG‡)",
                 value=round(effective_barrier, 2),
                 unit="kcal/mol",
-                method="DFT + Solvation & Catalytic Correction",
-                interpretation=f"{'Catalytic lowering applied (-4.5 kcal/mol)' if cat_active else 'Uncatalyzed intrinsic barrier'}."
+                method="Heuristic Demo Scaling (Mock — not DFT)",
+                interpretation=f"{'Heuristic catalytic offset applied (-4.5 kcal/mol, illustrative)' if cat_active else 'Reference baseline barrier (illustrative)'}."
             ),
             ReactionMetric(
                 name="Kinetics Rate Constant (k)",
@@ -140,39 +140,31 @@ class MockReactionModelProvider:
         self, request: ReactionSubmissionRequest, job_id: str
     ) -> ReactionResult:
         """Route request to appropriate reaction fixture or generic reaction simulator."""
-        reactant_formulas = set()
         reactant_smiles = set()
 
         for r in request.reactants:
+            if r.role != "reactant":
+                continue
             raw = r.resolved.canonicalSmiles if r.resolved and r.resolved.canonicalSmiles else r.inputValue
             val = validate_and_parse_smiles(raw)
             if val.valid and val.canonicalSmiles:
                 reactant_smiles.add(val.canonicalSmiles)
-                if val.formula:
-                    reactant_formulas.add(val.formula)
             else:
                 reactant_smiles.add(raw.strip())
 
-        # 1. Diels-Alder Cycloaddition
-        # Cyclopentadiene (C5H6, C1=CCC=C1) + Maleic Anhydride (C4H2O3, O=C1C=CC(=O)O1)
-        has_diene = "C5H6" in reactant_formulas or any(s in ("C1=CCC=C1", "C1=CC=CC1") for s in reactant_smiles)
-        has_dienophile = "C4H2O3" in reactant_formulas or any(s in ("O=C1C=CC(=O)O1", "O=C1OC(=O)C=C1", "C1C=CC(=O)OC1=O") for s in reactant_smiles)
+        # 1. Diels-Alder Cycloaddition (strict canonical SMILES match)
+        has_diene = any(s in ("C1=CCC=C1", "C1=CC=CC1") for s in reactant_smiles)
+        has_dienophile = any(s in ("O=C1C=CC(=O)O1", "O=C1OC(=O)C=C1", "C1C=CC(=O)OC1=O") for s in reactant_smiles)
 
         if has_diene and has_dienophile:
             return await self._build_diels_alder_fixture(job_id, request.conditions)
 
-        # 2. Fischer Esterification
-        # Ethanol (C2H6O, CCO) + Acetic Acid (C2H4O2, CC(=O)O)
-        has_ethanol = "C2H6O" in reactant_formulas or "CCO" in reactant_smiles
-        has_acetic = "C2H4O2" in reactant_formulas or "CC(=O)O" in reactant_smiles
-
-        if has_ethanol and has_acetic:
+        # 2. Fischer Esterification (strict canonical SMILES match)
+        if "CCO" in reactant_smiles and "CC(=O)O" in reactant_smiles:
             return await self._build_fischer_esterification_fixture(job_id, request.conditions)
 
-        # 3. SN2 Nucleophilic Substitution
-        # Bromomethane (CH3Br, CBr)
-        has_bromomethane = "CH3Br" in reactant_formulas or any("CBr" in s for s in reactant_smiles)
-        if has_bromomethane:
+        # 3. SN2 Nucleophilic Substitution (require both CH3Br AND OH-)
+        if "CBr" in reactant_smiles and "[OH-]" in reactant_smiles:
             return await self._build_sn2_substitution_fixture(job_id, request.conditions)
 
         # 4. Fallback for custom user reactants
@@ -299,9 +291,9 @@ class MockReactionModelProvider:
         applied_info, cond_metrics, effective_yield = self._evaluate_conditions(conditions, base_barrier=18.4, base_yield=94.2)
 
         metrics = cond_metrics + [
-            ReactionMetric(name="Reaction Enthalpy (ΔH°)", value=-26.3, unit="kcal/mol", method="DFT B3LYP/6-31G*", interpretation="Exothermic reaction driven by net formation of two strong C-C σ bonds."),
-            ReactionMetric(name="Gibbs Free Energy (ΔG°)", value=-14.1, unit="kcal/mol", method="DFT B3LYP/6-31G*", interpretation="Thermodynamically favorable under standard conditions."),
-            ReactionMetric(name="Endo / Exo Selectivity", value=96.5, unit="%", method="Secondary orbital overlap analysis", interpretation="Favors endo stereoisomer due to stabilizing secondary π orbital interactions."),
+            ReactionMetric(name="Reaction Enthalpy (ΔH°)", value=-26.3, unit="kcal/mol", method="Illustrative Reference (Mock — not computed DFT)", interpretation="Exothermic reaction driven by net formation of two strong C-C σ bonds."),
+            ReactionMetric(name="Gibbs Free Energy (ΔG°)", value=-14.1, unit="kcal/mol", method="Illustrative Reference (Mock — not computed DFT)", interpretation="Thermodynamically favorable under standard conditions."),
+            ReactionMetric(name="Endo / Exo Selectivity", value=96.5, unit="%", method="Illustrative Reference (Qualitative)", interpretation="Favors endo stereoisomer due to stabilizing secondary π orbital interactions."),
             ReactionMetric(name="Atom Economy", value=100.0, unit="%", method="Stoichiometric calculation", interpretation="Perfect 100% atom economy with zero byproduct generation."),
         ]
 
@@ -311,7 +303,7 @@ class MockReactionModelProvider:
             status="completed",
             reactionEquation="C₅H₆ + C₄H₂O₃ → C₉H₈O₃ (endo-Norbornene-5,6-dicarboxylic anhydride)",
             mechanismName="Diels-Alder [4+2] Concerted Cycloaddition",
-            isIllustrative=False,
+            isIllustrative=True,
             products=[
                 ProductCandidate(
                     productId="prod-1",
@@ -326,19 +318,19 @@ class MockReactionModelProvider:
             atomMapping=atom_mapping,
             bondChanges=bond_changes,
             trajectory=TrajectoryData(
-                kind="computed_trajectory",
+                kind="illustrative_animation",
                 frames=frames,
                 timeStep=15.0,
                 timeUnit="fs",
-                provenance="Intrinsic Reaction Coordinate (IRC) B3LYP/6-31G*",
+                provenance="Illustrative interpolated animation (Mock — not DFT/IRC)",
             ),
             metrics=metrics,
             appliedConditions=applied_info,
-            warnings=[],
+            warnings=["Illustrative demo fixture: coordinates, energies, and selectivity are static reference values, not live DFT/IRC calculations."],
             provenance=ReactionResultProvenance(
                 provider="mock",
-                modelName="Diels-Alder-IRC-Engine",
-                modelVersion="1.2.0-verified",
+                modelName="Diels-Alder-Demo-Fixture",
+                modelVersion="1.2.0-mock",
                 generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 sourceJobId=job_id,
             ),
@@ -369,21 +361,30 @@ class MockReactionModelProvider:
             else generate_3d_structure_from_smiles("O", structure_id="prod-w-1")
         )
 
+        acid_res, eth_res, inter_res = await asyncio.gather(
+            conformer_registry.generate_conformer(ConformerRequest(cid=176, smiles="CC(=O)O", formula="C2H4O2", optimize=True)),
+            conformer_registry.generate_conformer(ConformerRequest(cid=702, smiles="CCO", formula="C2H6O", optimize=True)),
+            conformer_registry.generate_conformer(ConformerRequest(smiles="CC(O)(O)OCC", formula="C4H10O3", optimize=True)),
+        )
+        acid_s = acid_res.structure if acid_res.success and acid_res.structure else generate_3d_structure_from_smiles("CC(=O)O")
+        eth_s = eth_res.structure if eth_res.success and eth_res.structure else generate_3d_structure_from_smiles("CCO")
+        inter_s = inter_res.structure if inter_res.success and inter_res.structure else generate_3d_structure_from_smiles("CC(O)(O)OCC")
+
         stages: List[IllustrativeStage] = [
             IllustrativeStage(
                 label="1. Reactant Complex",
                 description="Acetic acid and ethanol form hydrogen-bonded pre-reaction complex in solvent shell.",
-                structures=[generate_3d_structure_from_smiles("CC(=O)O"), generate_3d_structure_from_smiles("CCO")],
+                structures=[acid_s, eth_s],
             ),
             IllustrativeStage(
                 label="2. Carbonyl Protonation",
-                description="Acid catalyst protonates carbonyl oxygen, dramatically increasing carbonyl electrophilicity.",
-                structures=[generate_3d_structure_from_smiles("CC(=O)O")],
+                description="Acid catalyst protonates carbonyl oxygen (neutral acetic acid depicted as illustrative placeholder).",
+                structures=[acid_s],
             ),
             IllustrativeStage(
-                label="3. Tetrahedral Intermediate",
-                description="Ethanol oxygen nucleophilically attacks carbonyl carbon forming tetrahedral intermediate.",
-                structures=[generate_3d_structure_from_smiles("CC(O)(O)OCC")],
+                label="3. Tetrahedral Intermediate (Illustrative)",
+                description="Neutral hemi-ortho ester surrogate (CC(O)(O)OCC) representing the tetrahedral intermediate.",
+                structures=[inter_s],
             ),
             IllustrativeStage(
                 label="4. Water Elimination & Deprotonation",
@@ -480,8 +481,8 @@ class MockReactionModelProvider:
 
             atoms = [
                 AtomRecord(atomId="a_c", element="C", x=0.0, y=0.0, z=0.0),
-                AtomRecord(atomId="a_o", element="O", x=round(ox, 4), y=0.0, z=0.0, formalCharge=int(-1 * (1.0 - alpha))),
-                AtomRecord(atomId="a_br", element="Br", x=round(bx, 4), y=0.0, z=0.0, formalCharge=int(-1 * alpha)),
+                AtomRecord(atomId="a_o", element="O", x=round(ox, 4), y=0.0, z=0.0, formalCharge=-1 if alpha < 0.5 else 0),
+                AtomRecord(atomId="a_br", element="Br", x=round(bx, 4), y=0.0, z=0.0, formalCharge=0 if alpha < 0.5 else -1),
                 AtomRecord(atomId="a_h1", element="H", x=round(hx, 4), y=1.08, z=0.0),
                 AtomRecord(atomId="a_h2", element="H", x=round(hx, 4), y=-0.54, z=0.93),
                 AtomRecord(atomId="a_h3", element="H", x=round(hx, 4), y=-0.54, z=-0.93),
@@ -513,8 +514,8 @@ class MockReactionModelProvider:
         applied_info, cond_metrics, effective_yield = self._evaluate_conditions(conditions, base_barrier=23.2, base_yield=98.0)
 
         metrics = cond_metrics + [
-            ReactionMetric(name="Free Energy of Reaction (ΔG°)", value=-24.5, unit="kcal/mol", method="MP2/6-311+G**", interpretation="Exergonic reaction driven by high leaving group stability of bromide."),
-            ReactionMetric(name="Stereochemical Inversion", value=100.0, unit="%", method="Bimolecular backside displacement", interpretation="Complete inversion of configuration at carbon center (Walden inversion)."),
+            ReactionMetric(name="Free Energy of Reaction (ΔG°)", value=-24.5, unit="kcal/mol", method="Illustrative Reference (Mock — not computed MP2)", interpretation="Exergonic reaction driven by high leaving group stability of bromide."),
+            ReactionMetric(name="Stereochemical Inversion", value=100.0, unit="%", method="Illustrative Reference (Qualitative)", interpretation="Complete inversion of configuration at carbon center (Walden inversion)."),
         ]
 
         return ReactionResult(
@@ -523,7 +524,7 @@ class MockReactionModelProvider:
             status="completed",
             reactionEquation="CH₃Br + OH⁻ → CH₃OH + Br⁻",
             mechanismName="SN2 Bimolecular Nucleophilic Substitution",
-            isIllustrative=False,
+            isIllustrative=True,
             products=[
                 ProductCandidate(
                     productId="prod-meoh",
@@ -538,78 +539,32 @@ class MockReactionModelProvider:
             atomMapping=[],
             bondChanges=bond_changes,
             trajectory=TrajectoryData(
-                kind="computed_trajectory",
+                kind="illustrative_animation",
                 frames=frames,
                 timeStep=10.0,
                 timeUnit="fs",
-                provenance="Walden Inversion Trajectory MP2/6-311+G**",
+                provenance="Illustrative Walden inversion animation (Mock — not MP2)",
             ),
             metrics=metrics,
             appliedConditions=applied_info,
-            warnings=[],
+            warnings=["Illustrative demo fixture: coordinates and energies are linearly interpolated reference values, not live MP2 calculations."],
             provenance=ReactionResultProvenance(
                 provider="mock",
-                modelName="SN2-Trajectory-Engine",
-                modelVersion="1.0.0",
+                modelName="SN2-Demo-Fixture",
+                modelVersion="1.0.0-mock",
                 generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 sourceJobId=job_id,
             ),
         )
 
     # -------------------------------------------------------------------------
-    # Fixture 4: Generic / Custom Reaction Fallback
+    # Fixture 4: Generic / Custom Reaction (Honest Boundary — No Fake Products)
     # -------------------------------------------------------------------------
     async def _build_generic_reaction(
         self, request: ReactionSubmissionRequest, job_id: str
     ) -> ReactionResult:
-        # Use first reactant as base product or combine them
-        r0 = request.reactants[0]
-        s0 = r0.resolved.canonicalSmiles if r0.resolved and r0.resolved.canonicalSmiles else r0.inputValue
-        val = validate_and_parse_smiles(s0)
-        smiles = val.canonicalSmiles if val.valid and val.canonicalSmiles else "CCO"
-        gen_res = await conformer_registry.generate_conformer(
-            ConformerRequest(smiles=smiles, optimize=True)
-        )
-        product_struct = (
-            gen_res.structure
-            if gen_res.success and gen_res.structure
-            else generate_3d_structure_from_smiles(smiles, structure_id="prod-gen-1")
-        )
-
-        applied_info, cond_metrics, effective_yield = self._evaluate_conditions(request.conditions, base_barrier=20.0, base_yield=85.0)
-
-        metrics = cond_metrics + [
-            ReactionMetric(name="Estimated Reaction Enthalpy", value=-12.4, unit="kcal/mol", method="Heuristic group additivity", interpretation="Computed from standard bond dissociation energy approximations."),
-        ]
-
-        return ReactionResult(
-            resultId=f"res-{uuid.uuid4().hex[:8]}",
-            sourceJobId=job_id,
-            status="completed",
-            reactionEquation=f"{' + '.join([r.displayName or r.inputValue for r in request.reactants])} → {product_struct.formula or 'Product'}",
-            mechanismName="Predictive Chemical Transformation",
-            isIllustrative=True,
-            products=[
-                ProductCandidate(
-                    productId="prod-gen",
-                    name=product_struct.formula or "Reaction Product",
-                    formula=product_struct.formula,
-                    smiles=smiles,
-                    structure=product_struct,
-                    coefficient=1,
-                    yieldPercent=effective_yield,
-                )
-            ],
-            atomMapping=[],
-            bondChanges=[],
-            metrics=metrics,
-            appliedConditions=applied_info,
-            warnings=["Generic model output based on heuristic functional group analysis."],
-            provenance=ReactionResultProvenance(
-                provider="mock",
-                modelName="Generic-Chemical-Predictor",
-                modelVersion="1.0.0",
-                generatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                sourceJobId=job_id,
-            ),
+        raise ValueError(
+            "No live reaction prediction model is configured for arbitrary custom reactions. "
+            "Configure MODEL_PROVIDER=http with MODEL_API_BASE_URL, or run one of the 3 "
+            "illustrative demo benchmarks (Diels-Alder, Fischer Esterification, SN2)."
         )

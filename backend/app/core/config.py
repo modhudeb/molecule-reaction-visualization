@@ -1,8 +1,9 @@
 """Application configuration."""
 
-from typing import List, Union
-from pydantic import AnyHttpUrl, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+import json
+from typing import Annotated, Any, List
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -11,13 +12,36 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
 
     # CORS
-    CORS_ORIGINS: List[str] = [
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:4173",
+        "http://127.0.0.1:4173",
     ]
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, v: Any) -> List[str]:
+        if isinstance(v, str):
+            raw = v.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                if not isinstance(parsed, list):
+                    raise ValueError("CORS_ORIGINS JSON value must be a list of origin strings")
+                items = parsed
+            else:
+                items = raw.split(",")
+        elif isinstance(v, (list, tuple)):
+            items = list(v)
+        else:
+            raise ValueError(
+                "CORS_ORIGINS must be a list, tuple, JSON array string, or comma-separated string"
+            )
+        return [str(item).strip().rstrip("/") for item in items if str(item).strip()]
 
     # Model Provider Settings
     MODEL_PROVIDER: str = "mock"  # "mock", "http", or "unavailable"
@@ -32,8 +56,17 @@ class Settings(BaseSettings):
     # PubChem Lookup
     PUBCHEM_ENABLED: bool = True
     PUBCHEM_BASE_URL: str = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
+    PUBCHEM_AUTOCOMPLETE_URL: str = "https://pubchem.ncbi.nlm.nih.gov/rest/autocomplete"
     PUBCHEM_TIMEOUT_SECONDS: int = 15
     PUBCHEM_MAX_RETRIES: int = 2
+    PUBCHEM_MAX_RPS: float = 4.0
+    PUBCHEM_USER_AGENT: str = "MolecularReactionWorkbench/1.0 (Scientific Research; Open Source)"
+
+    # Crystal Structure Lookup (COD experimental CIF + Materials Project OPTIMADE)
+    CRYSTAL_ENABLED: bool = True
+    COD_BASE_URL: str = "https://www.crystallography.net/cod"
+    OPTIMADE_MP_BASE_URL: str = "https://optimade.materialsproject.org/v1"
+    CRYSTAL_TIMEOUT_SECONDS: int = 12
 
     # Open Babel Settings
     OPENBABEL_ENABLED: bool = True
