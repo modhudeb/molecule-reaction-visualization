@@ -442,8 +442,26 @@ def _filter_parent_candidates(props: List[Dict[str, Any]], target_formula: Optio
             matched = []
             for p in props:
                 cand_parsed = parse_formula_with_charge(p.get("MolecularFormula", ""))
-                if cand_parsed is not None and cand_parsed == (target_counts, target_charge):
-                    matched.append(p)
+                if cand_parsed is None or cand_parsed != (target_counts, target_charge):
+                    continue
+                # Verify SMILES atom count & formal charge when target is charged
+                # (PubChem writes [Cu].[Cu+] as "Cu2+" while humans mean [Cu+2])
+                if target_charge != 0:
+                    s_cand = p.get("SMILES") or p.get("ConnectivitySMILES") or p.get("CanonicalSMILES") or ""
+                    if s_cand:
+                        try:
+                            from rdkit import Chem as _Chem
+                            _m = _Chem.MolFromSmiles(s_cand)
+                            if _m is not None:
+                                _c: Dict[str, int] = {}
+                                for _a in _m.GetAtoms():
+                                    _sym = _a.GetSymbol()
+                                    _c[_sym] = _c.get(_sym, 0) + 1
+                                if _c != target_counts or _Chem.GetFormalCharge(_m) != target_charge:
+                                    continue
+                        except Exception:
+                            pass
+                matched.append(p)
             filtered = matched
         else:
             matched = [p for p in props if p.get("MolecularFormula", "").lower() == target_formula.lower()]
@@ -576,11 +594,15 @@ async def resolve_formula(
     clean = formula.strip()
     pubchem_unavailable_error: Optional[str] = None
 
-    # Convert hydrate dot formulas (e.g. CuSO4.5H2O / CuSO4·5H2O) to flat Hill formula for PubChem fastformula
+    # Convert hydrate dot formulas (e.g. CuSO4.5H2O) and charged formulas (e.g. Cu2+, SO42-)
+    # to neutral Hill formula for PubChem fastformula (which rejects '+'/'-' with HTTP 500),
+    # then filter returned hits by exact (element_counts, formal_charge).
     query_formula = clean
     parsed_input = parse_formula_with_charge(clean)
-    if ("." in clean or "·" in clean) and parsed_input is not None:
-        query_formula = format_hill_formula(parsed_input[0])
+    if parsed_input is not None:
+        p_counts, p_charge = parsed_input
+        if "." in clean or "·" in clean or p_charge != 0:
+            query_formula = format_hill_formula(p_counts)
 
     # 1. PubChem PUG REST fastformula
     if settings.PUBCHEM_ENABLED:
@@ -828,27 +850,30 @@ async def resolve_smiles(
     clean = smiles.strip()
     val = validate_and_parse_smiles(clean)
     if val.valid and val.canonicalSmiles:
-        # Check PubChem PUG REST for verified CID to prioritize PubChem3D database conformer
+        # Check PubChem PUG REST for verified CID and title/IUPAC name to prioritize PubChem3D database conformer
         cid = None
+        iupac_name = None
         warnings: List[str] = []
         if settings.PUBCHEM_ENABLED:
             try:
                 resp = await pubchem_request(
                     "POST",
-                    "compound/smiles/cids/JSON",
+                    "compound/smiles/property/Title,IUPACName/JSON",
                     data={"smiles": val.canonicalSmiles},
                     timeout=min(settings.PUBCHEM_TIMEOUT_SECONDS, 5.0),
                 )
                 if resp.status_code == 200:
                     try:
-                        cids = resp.json().get("IdentifierList", {}).get("CID", [])
-                        if cids:
-                            cid = cids[0]
+                        props_list = resp.json().get("PropertyTable", {}).get("Properties", [])
+                        if props_list:
+                            p0 = props_list[0]
+                            cid = p0.get("CID")
+                            iupac_name = p0.get("Title") or p0.get("IUPACName")
                     except ValueError as exc:
-                        logger.warning("Invalid JSON from PubChem SMILES CID lookup for '%s': %s", val.canonicalSmiles, exc)
+                        logger.warning("Invalid JSON from PubChem SMILES property lookup for '%s': %s", val.canonicalSmiles, exc)
                         warnings.append("PubChem CID lookup returned an invalid response; using local 3D generation.")
             except PubChemServiceError as exc:
-                logger.warning("PubChem SMILES CID lookup unavailable for '%s': %s", val.canonicalSmiles, exc)
+                logger.warning("PubChem SMILES lookup unavailable for '%s': %s", val.canonicalSmiles, exc)
                 warnings.append(f"PubChem CID lookup temporarily unavailable ({exc}); using local 3D generation.")
 
         conf_req = ConformerRequest(
@@ -868,6 +893,7 @@ async def resolve_smiles(
                 canonicalSmiles=val.canonicalSmiles,
                 molecularFormula=val.formula,
                 molecularWeight=val.molecularWeight,
+                iupacName=iupac_name,
                 source="pubchem" if conf_res.provider == "pubchem" else "smiles",
                 cid=cid,
                 sourceId=str(cid) if cid else None,

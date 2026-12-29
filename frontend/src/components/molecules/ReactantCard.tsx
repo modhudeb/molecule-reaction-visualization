@@ -224,9 +224,13 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
           onUpdate({
             ...reactant,
             inputValue: effectiveInput,
-            displayName: res.resolved.iupacName || reactant.displayName || effectiveInput,
+            displayName:
+              res.resolved.iupacName ||
+              suggestionItem?.chemicalName ||
+              res.resolved.molecularFormula ||
+              effectiveInput,
             resolved: res.resolved,
-            structure: res.structure || reactant.structure,
+            structure: res.structure,
             isValid: true,
           });
         } else {
@@ -455,9 +459,15 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
       {/* Input Field with Autocompletion */}
       <div className="relative" ref={dropdownRef}>
         <div className="flex items-center space-x-1.5">
+          <label htmlFor={`reactant-input-${reactant.inputId}`} className="sr-only">
+            Reactant {reactant.displayName || reactant.inputId}
+          </label>
           <input
+            id={`reactant-input-${reactant.inputId}`}
+            name={`reactant-${reactant.inputId}`}
             type="text"
             data-testid="reactant-input"
+            aria-label="Chemical name, formula, or SMILES"
             value={rawInput}
             placeholder="e.g. Aspirin, CuSO4, He, Fe2O3, CCO, Zn3..."
             onChange={(e) => handleInputChange(e.target.value)}

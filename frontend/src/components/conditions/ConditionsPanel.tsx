@@ -27,12 +27,14 @@ export const ConditionsPanel: React.FC<ConditionsPanelProps> = ({ conditions, on
       <div className="grid grid-cols-2 gap-2.5">
         {/* Temperature */}
         <div className="space-y-1">
-          <label className="text-xs text-zinc-600 dark:text-zinc-400 font-medium flex items-center space-x-1">
+          <label htmlFor="cond-temperature" className="text-xs text-zinc-600 dark:text-zinc-400 font-medium flex items-center space-x-1">
             <Thermometer className="w-3.5 h-3.5 text-zinc-400" />
             <span>{t.temperature}</span>
           </label>
           <div className="flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 px-2.5 py-1.5 focus-within:border-zinc-500 dark:focus-within:border-white transition-smooth">
             <input
+              id="cond-temperature"
+              name="temperature"
               type="number"
               value={conditions.temperature?.value ?? 25}
               onChange={(e) => {
@@ -55,11 +57,13 @@ export const ConditionsPanel: React.FC<ConditionsPanelProps> = ({ conditions, on
 
         {/* Solvent */}
         <div className="space-y-1">
-          <label className="text-xs text-zinc-600 dark:text-zinc-400 font-medium flex items-center space-x-1">
+          <label htmlFor="cond-solvent" className="text-xs text-zinc-600 dark:text-zinc-400 font-medium flex items-center space-x-1">
             <Droplets className="w-3.5 h-3.5 text-zinc-400" />
             <span>{t.solvent}</span>
           </label>
           <input
+            id="cond-solvent"
+            name="solvent"
             type="text"
             placeholder="e.g. Benzene, Toluene, H2O"
             value={conditions.solventIds[0] || ""}
@@ -76,10 +80,12 @@ export const ConditionsPanel: React.FC<ConditionsPanelProps> = ({ conditions, on
 
       {/* Catalyst */}
       <div className="space-y-1">
-        <label className="text-xs text-zinc-600 dark:text-zinc-400 font-medium">
+        <label htmlFor="cond-catalyst" className="text-xs text-zinc-600 dark:text-zinc-400 font-medium">
           {t.catalyst}
         </label>
         <input
+          id="cond-catalyst"
+          name="catalyst"
           type="text"
           placeholder="e.g. None, H2SO4, AlCl3, Lewis Acid"
           value={conditions.catalystIds[0] || ""}
@@ -106,9 +112,11 @@ export const ConditionsPanel: React.FC<ConditionsPanelProps> = ({ conditions, on
         {showAdvanced && (
           <div className="mt-2 grid grid-cols-2 gap-2 animate-fadeIn pt-1">
             <div className="space-y-1">
-              <label className="text-[11px] text-zinc-500 dark:text-zinc-400">{t.pressure}</label>
+              <label htmlFor="cond-pressure" className="text-[11px] text-zinc-500 dark:text-zinc-400">{t.pressure}</label>
               <div className="flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 px-2.5 py-1 focus-within:border-zinc-500 dark:focus-within:border-white transition-smooth">
                 <input
+                  id="cond-pressure"
+                  name="pressure"
                   type="number"
                   value={conditions.pressure?.value ?? 1.0}
                   onChange={(e) => {
@@ -128,8 +136,10 @@ export const ConditionsPanel: React.FC<ConditionsPanelProps> = ({ conditions, on
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] text-zinc-500 dark:text-zinc-400">pH</label>
+              <label htmlFor="cond-ph" className="text-[11px] text-zinc-500 dark:text-zinc-400">pH</label>
               <input
+                id="cond-ph"
+                name="ph"
                 type="number"
                 step="0.1"
                 placeholder="7.0"

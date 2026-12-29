@@ -208,8 +208,11 @@ export function App() {
     );
   };
 
-  // Initial load: capabilities & default benchmark
+  // Initial load: capabilities & default benchmark (guarded against React StrictMode double-mount)
+  const hasLoadedInitialRef = useRef(false);
   useEffect(() => {
+    if (hasLoadedInitialRef.current) return;
+    hasLoadedInitialRef.current = true;
     api.getCapabilities().then(setCapabilities);
     handleSelectPreset(PRESET_REACTIONS[0]);
   }, []);

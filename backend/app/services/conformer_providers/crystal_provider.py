@@ -195,6 +195,33 @@ def _unwrap_polyatomic_ions(pbc_atoms: "Atoms") -> "Atoms":
                 pos[j] = pos[j] + shift
                 shifted.add(j)
 
+    # Pass 2: keep hydrate / crystal water O-H hydrogens attached to their oxygen
+    pbc_atoms.set_positions(pos)
+    nl.update(pbc_atoms)
+    for oi_idx, sym in enumerate(symbols):
+        if sym != "O":
+            continue
+        idxs, offs = nl.get_neighbors(oi_idx)
+        for j_raw, off in zip(idxs, offs):
+            j = int(j_raw)
+            if symbols[j] != "H" or j in shifted:
+                continue
+            oi, oj, ok = int(off[0]), int(off[1]), int(off[2])
+            if oi == 0 and oj == 0 and ok == 0:
+                shifted.add(j)
+                continue
+            shift = oi * cell[0] + oj * cell[1] + ok * cell[2]
+            dist = float(
+                math.sqrt(
+                    ((pos[j][0] + shift[0]) - pos[oi_idx][0]) ** 2
+                    + ((pos[j][1] + shift[1]) - pos[oi_idx][1]) ** 2
+                    + ((pos[j][2] + shift[2]) - pos[oi_idx][2]) ** 2
+                )
+            )
+            if dist <= 1.25:
+                pos[j] = pos[j] + shift
+                shifted.add(j)
+
     pbc_atoms.set_positions(pos)
     return pbc_atoms
 

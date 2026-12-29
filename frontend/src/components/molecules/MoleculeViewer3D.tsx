@@ -425,7 +425,10 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
 
-    const atomSphereGeom = new THREE.SphereGeometry(1, 32, 24);
+    const isWireframe = representation === "wireframe";
+    const atomSphereGeom = isWireframe
+      ? new THREE.SphereGeometry(1, 8, 6)
+      : new THREE.SphereGeometry(1, 32, 24);
     geometries.add(atomSphereGeom);
     const atomLookup: Record<string, { x: number; y: number; z: number }> = {};
 
@@ -433,16 +436,22 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
     atomsToRender.forEach((atom) => {
       const info = getAtomInfo(atom.element);
       let scale = info.radius;
-      if (representation === "stick" || representation === "wireframe") {
+      if (representation === "stick") {
         scale = 0.22;
+      } else if (isWireframe) {
+        scale = 0.14;
       }
 
-      const mat = new THREE.MeshStandardMaterial({
-        color: info.color,
-        roughness: 0.3,
-        metalness: 0.1,
-        wireframe: representation === "wireframe",
-      });
+      const mat = isWireframe
+        ? new THREE.MeshBasicMaterial({
+            color: info.color,
+            wireframe: true,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: info.color,
+            roughness: 0.3,
+            metalness: 0.1,
+          });
       materials.add(mat);
 
       const sphere = new THREE.Mesh(atomSphereGeom, mat);
@@ -457,11 +466,68 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
 
     // 2. Render Bonds
     const bondsToRender = structure?.bonds || [];
+    const bondColor = theme === "dark" ? 0xa1a1aa : 0x52525b;
 
-    if (bondsToRender.length > 0) {
+    if (isWireframe) {
+      // True thin line-segment wireframe bonds (clearly distinct from solid Stick cylinders)
+      const linePositions: number[] = [];
+      const pushSegment = (a: THREE.Vector3, b: THREE.Vector3) => {
+        linePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      };
+
+      if (bondsToRender.length > 0) {
+        bondsToRender.forEach((bond) => {
+          const p1 = atomLookup[bond.atomId1];
+          const p2 = atomLookup[bond.atomId2];
+          if (!p1 || !p2) return;
+          const v1 = new THREE.Vector3(p1.x, p1.y, p1.z);
+          const v2 = new THREE.Vector3(p2.x, p2.y, p2.z);
+          if (v1.distanceTo(v2) > 3.8) return;
+          const direction = new THREE.Vector3().subVectors(v2, v1).normalize();
+          const refAxis = Math.abs(direction.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+          const perp = new THREE.Vector3().crossVectors(direction, refAxis).normalize();
+
+          if (bond.order >= 2.8) {
+            [-0.1, 0, 0.1].forEach((off) =>
+              pushSegment(v1.clone().addScaledVector(perp, off), v2.clone().addScaledVector(perp, off))
+            );
+          } else if (bond.order >= 1.8) {
+            [-0.075, 0.075].forEach((off) =>
+              pushSegment(v1.clone().addScaledVector(perp, off), v2.clone().addScaledVector(perp, off))
+            );
+          } else {
+            pushSegment(v1, v2);
+          }
+        });
+      } else if (atomsToRender.length > 1) {
+        for (let i = 0; i < atomsToRender.length; i++) {
+          for (let j = i + 1; j < atomsToRender.length; j++) {
+            const a1 = atomsToRender[i];
+            const a2 = atomsToRender[j];
+            const d = Math.hypot(a1.x - a2.x, a1.y - a2.y, a1.z - a2.z);
+            const r1 = getAtomInfo(a1.element).covalentRadius;
+            const r2 = getAtomInfo(a2.element).covalentRadius;
+            if (d > 0.4 && d <= Math.min(3.2, (r1 + r2) * 1.25)) {
+              pushSegment(new THREE.Vector3(a1.x, a1.y, a1.z), new THREE.Vector3(a2.x, a2.y, a2.z));
+            }
+          }
+        }
+      }
+
+      if (linePositions.length > 0) {
+        const lineGeom = new THREE.BufferGeometry();
+        lineGeom.setAttribute("position", new THREE.Float32BufferAttribute(linePositions, 3));
+        geometries.add(lineGeom);
+        const lineMat = new THREE.LineBasicMaterial({ color: bondColor });
+        materials.add(lineMat);
+        const lineSegs = new THREE.LineSegments(lineGeom, lineMat);
+        lineSegs.name = "wireframe-bonds";
+        group.add(lineSegs);
+      }
+    } else if (bondsToRender.length > 0) {
       const bondCylinderGeom = new THREE.CylinderGeometry(1, 1, 1, 16);
       geometries.add(bondCylinderGeom);
-      const bondColor = theme === "dark" ? 0x71717a : 0xa1a1aa;
+      const solidBondColor = theme === "dark" ? 0x71717a : 0xa1a1aa;
 
       bondsToRender.forEach((bond) => {
         const p1 = atomLookup[bond.atomId1];
@@ -479,10 +545,9 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
 
         const radius = representation === "stick" ? 0.14 : 0.1;
         const bondMat = new THREE.MeshStandardMaterial({
-          color: bondColor,
+          color: solidBondColor,
           roughness: 0.4,
           metalness: 0.1,
-          wireframe: representation === "wireframe",
         });
         materials.add(bondMat);
 
@@ -523,7 +588,6 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
       const bondMat = new THREE.MeshStandardMaterial({
         color: theme === "dark" ? 0x71717a : 0xa1a1aa,
         roughness: 0.4,
-        wireframe: representation === "wireframe",
       });
       materials.add(bondMat);
       const up = new THREE.Vector3(0, 1, 0);
@@ -948,9 +1012,9 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
           structure?.provenance?.source === "materials_project") && (
           <div
             data-testid="notice-crystal-unit-cell"
-            className="absolute bottom-14 left-4 max-w-lg z-20 flex items-center justify-between px-3 py-1.5 rounded-xl bg-white/95 dark:bg-zinc-950/90 border border-zinc-200 dark:border-zinc-800 backdrop-blur-sm text-[11px] text-zinc-700 dark:text-zinc-300 shadow-sm"
+            className="absolute bottom-14 left-4 max-w-xl z-20 flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-zinc-950/90 border border-zinc-200 dark:border-zinc-800 backdrop-blur-sm text-[11px] leading-snug text-zinc-700 dark:text-zinc-300 shadow-sm"
           >
-            <span className="truncate">
+            <span>
               {structure.validation?.warnings?.[0] ||
                 "Periodic crystal unit cell — not a single gas-phase molecule."}
             </span>
@@ -959,7 +1023,7 @@ export const MoleculeViewer3D: React.FC<MoleculeViewer3DProps> = ({
                 href={structure.provenance.source_record_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="ml-2 flex-shrink-0 font-mono underline hover:text-zinc-900 dark:hover:text-white"
+                className="flex-shrink-0 font-mono underline hover:text-zinc-900 dark:hover:text-white"
               >
                 {structure.provenance.source_record_id || "Record"}
               </a>
