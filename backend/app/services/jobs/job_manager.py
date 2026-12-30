@@ -330,6 +330,14 @@ class JobManager:
                 progress_pct=record.progress_pct,
                 message=record.error_message,
             )
+        except ValueError as exc:
+            # Explicit scientific/validation boundary errors (e.g. custom reaction without live model)
+            record.error_message = str(exc)
+            record.add_event(
+                stage="failed",
+                progress_pct=record.progress_pct,
+                message=record.error_message,
+            )
         except Exception:
             import logging
             logging.getLogger(__name__).exception("Job %s failed", record.job_id)

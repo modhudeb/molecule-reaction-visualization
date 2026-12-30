@@ -53,14 +53,17 @@ describe("Benchmark Demo Reactions Audit & Integrity Tests", () => {
 
   it("2. PresetSelector renders all 3 benchmarks and handles click selection", () => {
     const onSelectMock = vi.fn();
+    const onSelectCustomMock = vi.fn();
     render(
       <PresetSelector
         onSelectPreset={onSelectMock}
+        onSelectCustom={onSelectCustomMock}
         activePresetId="diels-alder"
         lang="en"
       />
     );
 
+    expect(screen.getByText("Custom")).toBeInTheDocument();
     expect(screen.getByText("Diels-Alder Addition")).toBeInTheDocument();
     expect(screen.getByText("Fischer Esterification")).toBeInTheDocument();
     expect(screen.getByText("SN2 Substitution")).toBeInTheDocument();

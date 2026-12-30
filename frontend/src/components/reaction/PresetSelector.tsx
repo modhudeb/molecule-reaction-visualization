@@ -111,22 +111,49 @@ export const PRESET_REACTIONS: PresetReaction[] = [
 
 interface PresetSelectorProps {
   onSelectPreset: (preset: PresetReaction) => void;
+  onSelectCustom: () => void;
   activePresetId?: string;
   lang: Language;
 }
 
 export const PresetSelector: React.FC<PresetSelectorProps> = ({
   onSelectPreset,
+  onSelectCustom,
   activePresetId,
   lang,
 }) => {
+  const isCustomActive = activePresetId === "custom";
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <button
+        type="button"
+        data-testid="preset-custom"
+        onClick={onSelectCustom}
+        className={`px-4 py-3 rounded-xl text-left border transition-smooth select-none ${
+          isCustomActive
+            ? "bg-zinc-900 text-white dark:bg-white dark:text-black border-zinc-900 dark:border-white font-semibold shadow-sm"
+            : "bg-white dark:bg-black border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white hover:border-zinc-400 dark:hover:border-zinc-700"
+        }`}
+      >
+        <div className={`text-xs font-semibold tracking-tight ${lang === 'bn' ? 'font-bangla' : 'font-sans'}`}>
+          {lang === "bn" ? "কাস্টম" : "Custom"}
+        </div>
+        <div
+          className={`text-[11px] font-mono mt-1 ${
+            isCustomActive ? "text-zinc-300 dark:text-zinc-700" : "text-zinc-500 dark:text-zinc-400"
+          }`}
+        >
+          {lang === "bn" ? "যেকোনো বিক্রিয়ক ও শর্ত দিন" : "Any reactants & conditions"}
+        </div>
+      </button>
+
       {PRESET_REACTIONS.map((preset) => {
         const isActive = activePresetId === preset.id;
         return (
           <button
             key={preset.id}
+            type="button"
+            data-testid={`preset-${preset.id}`}
             onClick={() => onSelectPreset(preset)}
             className={`px-4 py-3 rounded-xl text-left border transition-smooth select-none ${
               isActive

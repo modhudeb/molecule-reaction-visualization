@@ -126,9 +126,47 @@ export function App() {
     }, 4000);
   };
 
+  // Custom Workspace Selection (blank reactants, neutral conditions, cancels pending preset/job calls)
+  const handleSelectCustom = () => {
+    presetRequestIdRef.current += 1;
+    if (jobUnsubRef.current) {
+      jobUnsubRef.current();
+      jobUnsubRef.current = null;
+    }
+    setActiveJob(null);
+    setIsSubmitting(false);
+    setResult(null);
+    setActivePresetId("custom");
+    setReactants([
+      {
+        inputId: `custom-${Date.now()}`,
+        role: "reactant",
+        displayName: "Reactant #1",
+        inputType: "smiles",
+        inputValue: "",
+        coefficient: 1,
+      },
+    ]);
+    setConditions({
+      temperature: { value: 25, unit: "C" },
+      pressure: { value: 1.0, unit: "atm" },
+      solventIds: [],
+      catalystIds: [],
+      ph: 7.4,
+    });
+    setSelected3DIndex(0);
+    addToast("info", "Custom Workspace", "Enter any reactants, formulas, or SMILES.");
+  };
+
   // Preset Selection with race-condition & stale-response protection
   const handleSelectPreset = async (preset: PresetReaction) => {
     const currentReqId = ++presetRequestIdRef.current;
+    if (jobUnsubRef.current) {
+      jobUnsubRef.current();
+      jobUnsubRef.current = null;
+    }
+    setActiveJob(null);
+    setIsSubmitting(false);
     setActivePresetId(preset.id);
     setResult(null);
 
@@ -220,6 +258,7 @@ export function App() {
   // Add blank reactant
   const handleAddEmptyReactant = () => {
     const newIdx = reactants.length + 1;
+    setActivePresetId("custom");
     setReactants((prev) => [
       ...prev,
       {
@@ -240,6 +279,7 @@ export function App() {
       addToast("info", "Notice", "At least one reactant is required.");
       return;
     }
+    setActivePresetId("custom");
     const filtered = reactants.filter((_, i) => i !== idx);
     setReactants(filtered);
     if (selected3DIndex >= filtered.length) {
@@ -375,6 +415,7 @@ export function App() {
           const targetIdx = sketcherTargetIdx;
           const targetInputId = reactants[targetIdx]?.inputId;
           const reqId = presetRequestIdRef.current;
+          setActivePresetId("custom");
           setReactants((curr) =>
             curr.map((r, idx) =>
               idx === targetIdx
@@ -424,9 +465,10 @@ export function App() {
           <ResultsView result={result} onReset={() => setResult(null)} theme={theme} lang={lang} />
         ) : (
           <>
-            {/* 1. Concise Reaction Benchmarks */}
+            {/* 1. Custom + Concise Reaction Benchmarks */}
             <PresetSelector
               onSelectPreset={handleSelectPreset}
+              onSelectCustom={handleSelectCustom}
               activePresetId={activePresetId}
               lang={lang}
             />
@@ -501,6 +543,9 @@ export function App() {
                       isSelectedFor3D={selected3DIndex === idx}
                       onSelectFor3D={() => setSelected3DIndex(idx)}
                       onUpdate={(updated) => {
+                        if (updated.inputValue !== reactant.inputValue) {
+                          setActivePresetId("custom");
+                        }
                         const copy = [...reactants];
                         copy[idx] = updated;
                         setReactants(copy);
