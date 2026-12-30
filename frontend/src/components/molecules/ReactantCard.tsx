@@ -15,7 +15,14 @@ import {
   ExternalLink,
   HelpCircle,
 } from "lucide-react";
-import { MolecularInput, LegalCombination, CandidateMatch, ResolveResponse } from "../../types";
+import {
+  MolecularInput,
+  LegalCombination,
+  CandidateMatch,
+  ResolveResponse,
+  PrepareSpeciesResponse,
+  ProtomerCandidate,
+} from "../../types";
 import { api, isAbortError } from "../../services/api";
 import { Language, translations } from "../../lib/i18n";
 
@@ -36,6 +43,7 @@ interface ReactantCardProps {
   onUpdate: (updated: MolecularInput) => void;
   onRemove: () => void;
   onOpenSketcher: () => void;
+  targetPh?: number;
   lang: Language;
 }
 
@@ -47,6 +55,7 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
   onUpdate,
   onRemove,
   onOpenSketcher,
+  targetPh,
   lang,
 }) => {
   // 1. rawInput: Original user-entered text (NEVER overwritten by canonical SMILES)
@@ -74,6 +83,59 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
   const [legalCombinations, setLegalCombinations] = useState<LegalCombination[]>([]);
   const [showLegalCombinations, setShowLegalCombinations] = useState(false);
   const [isRadicalFragment, setIsRadicalFragment] = useState(false);
+
+  // pH / Tautomer species preparation state (Dimorphite-DL + RDKit rdMolStandardize)
+  const [preparedSpecies, setPreparedSpecies] = useState<PrepareSpeciesResponse | null>(null);
+  const [isPreparingSpecies, setIsPreparingSpecies] = useState(false);
+  const [showProtomers, setShowProtomers] = useState(false);
+  const effectivePh = typeof targetPh === "number" && Number.isFinite(targetPh) ? targetPh : 7.4;
+
+  const handlePrepareSpecies = async () => {
+    const smi = reactant.resolved?.canonicalSmiles;
+    if (!smi || isPreparingSpecies) return;
+    setIsPreparingSpecies(true);
+    setInputError(null);
+    try {
+      const res = await api.prepareSpecies(smi, effectivePh);
+      setPreparedSpecies(res);
+      setShowProtomers(true);
+      if (res.warnings?.length) {
+        setWarningMessage(res.warnings[0]);
+      }
+    } catch (err: unknown) {
+      setInputError(err instanceof Error ? err.message : "Failed to prepare pH species.");
+    } finally {
+      setIsPreparingSpecies(false);
+    }
+  };
+
+  const handleSelectProtomer = async (cand: ProtomerCandidate) => {
+    setIsPreparingSpecies(true);
+    setInputError(null);
+    try {
+      const conf = await api.generateConformer(cand.smiles, false);
+      // Keep rawInput completely untouched — only update resolved chemical microspecies & 3D structure
+      onUpdate({
+        ...reactant,
+        resolved: {
+          ...reactant.resolved,
+          canonicalSmiles: cand.smiles,
+          molecularFormula: cand.formula,
+          molecularWeight: cand.molecularWeight,
+          source: cand.source,
+        },
+        structure: conf.structure,
+        preparedPh: effectivePh,
+        protomerSource: cand.source,
+        isValid: true,
+      });
+      setShowProtomers(false);
+    } catch (err: unknown) {
+      setInputError(err instanceof Error ? err.message : "Failed to generate 3D for selected protomer.");
+    } finally {
+      setIsPreparingSpecies(false);
+    }
+  };
 
   // Monotonically increasing request sequence ID & AbortController refs to prevent race conditions
   const requestIdRef = useRef<number>(0);
@@ -658,16 +720,93 @@ export const ReactantCard: React.FC<ReactantCardProps> = ({
       {/* Structure Provenance & Validation Details Footer */}
       {reactant.resolved && (
         <div className="mt-2 pt-1.5 border-t border-zinc-100 dark:border-zinc-800/60 text-[11px] text-zinc-500 dark:text-zinc-400 space-y-1 font-mono">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span>{reactant.resolved.molecularWeight?.toFixed(2)} g/mol</span>
-            <button
-              onClick={copySmiles}
-              className="flex items-center space-x-1 hover:text-zinc-900 dark:hover:text-white transition-smooth"
-            >
-              {copied ? <Check className="w-3 h-3 text-zinc-900 dark:text-white" /> : <Copy className="w-3 h-3" />}
-              <span>{copied ? t.copied : t.copySmiles}</span>
-            </button>
+            <div className="flex items-center space-x-2.5">
+              {reactant.resolved.canonicalSmiles && (
+                <button
+                  type="button"
+                  data-testid="prepare-ph-species-btn"
+                  onClick={handlePrepareSpecies}
+                  disabled={isPreparingSpecies}
+                  title={`Canonicalize tautomer & enumerate protomers at pH ${effectivePh}`}
+                  className="flex items-center space-x-1 px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 text-[10px] text-zinc-700 dark:text-zinc-300 disabled:opacity-50 transition-smooth"
+                >
+                  {isPreparingSpecies ? (
+                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-2.5 h-2.5" />
+                  )}
+                  <span>pH {effectivePh}</span>
+                </button>
+              )}
+              <button
+                onClick={copySmiles}
+                className="flex items-center space-x-1 hover:text-zinc-900 dark:hover:text-white transition-smooth"
+              >
+                {copied ? <Check className="w-3 h-3 text-zinc-900 dark:text-white" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? t.copied : t.copySmiles}</span>
+              </button>
+            </div>
           </div>
+
+          {/* Selectable Protomer / Tautomer Microspecies Picker */}
+          {showProtomers && preparedSpecies && (
+            <div
+              data-testid="protomer-picker"
+              className="mt-1.5 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 space-y-1.5"
+            >
+              <div className="flex items-center justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+                <span>
+                  Microspecies (pH {preparedSpecies.phMin}–{preparedSpecies.phMax}
+                  {preparedSpecies.dimorphiteAvailable ? ` · Dimorphite-DL` : ` · RDKit tautomer`})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowProtomers(false)}
+                  className="hover:text-zinc-900 dark:hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="space-y-1">
+                {preparedSpecies.protomers.map((cand) => {
+                  const chargeLabel =
+                    cand.formalCharge > 0
+                      ? `+${cand.formalCharge}`
+                      : String(cand.formalCharge);
+                  const isActive = reactant.resolved?.canonicalSmiles === cand.smiles;
+                  return (
+                    <button
+                      key={cand.candidateId}
+                      type="button"
+                      disabled={isPreparingSpecies}
+                      onClick={() => handleSelectProtomer(cand)}
+                      className={`w-full text-left px-2 py-1.5 rounded border text-[10px] transition-smooth flex items-center justify-between gap-2 ${
+                        isActive
+                          ? "border-zinc-900 dark:border-white bg-white dark:bg-black"
+                          : "border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 bg-white/70 dark:bg-black/60"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-zinc-900 dark:text-white font-mono">
+                          {cand.smiles}
+                        </div>
+                        <div className="text-[9px] text-zinc-500 dark:text-zinc-400">
+                          {cand.formula} · q={chargeLabel} · {cand.source}
+                          {cand.isCanonicalTautomer ? " · canonical" : ""}
+                          {cand.isInput ? " · input" : ""}
+                        </div>
+                      </div>
+                      <span className="flex-shrink-0 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-mono">
+                        {chargeLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Scientific Provenance Tag */}
           {provenance && (

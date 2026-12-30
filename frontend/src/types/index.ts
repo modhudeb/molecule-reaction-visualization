@@ -140,6 +140,36 @@ export interface MolecularInput {
   resolved?: ResolvedMolecule;
   structure?: MolecularStructurePayload;
   isValid?: boolean;
+  preparedPh?: number;
+  protomerSource?: "dimorphite_dl" | "rdkit_rdMolStandardize" | "input";
+}
+
+export interface ProtomerCandidate {
+  candidateId: string;
+  smiles: string;
+  formula: string;
+  molecularWeight: number;
+  formalCharge: number;
+  phMin: number;
+  phMax: number;
+  isCanonicalTautomer: boolean;
+  isInput: boolean;
+  method: string;
+  source: "dimorphite_dl" | "rdkit_rdMolStandardize" | "input";
+}
+
+export interface PrepareSpeciesResponse {
+  inputSmiles: string;
+  canonicalTautomerSmiles: string;
+  tautomerChanged: boolean;
+  targetPh: number;
+  phMin: number;
+  phMax: number;
+  dimorphiteAvailable: boolean;
+  dimorphiteVersion?: string;
+  selectedSmiles: string;
+  protomers: ProtomerCandidate[];
+  warnings: string[];
 }
 
 export interface ReactionConditions {

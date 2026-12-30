@@ -243,3 +243,40 @@ class LegalCombination(BaseModel):
     smiles: str
     bn: Optional[str] = None
     description: Optional[str] = None
+
+
+class ProtomerCandidate(BaseModel):
+    candidateId: str
+    smiles: str
+    formula: str
+    molecularWeight: float
+    formalCharge: int
+    phMin: float
+    phMax: float
+    isCanonicalTautomer: bool = False
+    isInput: bool = False
+    method: str
+    source: Literal["dimorphite_dl", "rdkit_rdMolStandardize", "input"]
+
+
+class PrepareSpeciesRequest(BaseModel):
+    smiles: str = Field(min_length=1, max_length=2000)
+    ph: float = Field(default=7.4, ge=0.0, le=14.0)
+    phWindow: float = Field(default=0.5, ge=0.0, le=3.0)
+    canonicalizeTautomer: bool = True
+    includeProtomers: bool = True
+    maxVariants: int = Field(default=16, ge=1, le=32)
+
+
+class PrepareSpeciesResponse(BaseModel):
+    inputSmiles: str
+    canonicalTautomerSmiles: str
+    tautomerChanged: bool = False
+    targetPh: float
+    phMin: float
+    phMax: float
+    dimorphiteAvailable: bool
+    dimorphiteVersion: Optional[str] = None
+    selectedSmiles: str
+    protomers: List[ProtomerCandidate] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)

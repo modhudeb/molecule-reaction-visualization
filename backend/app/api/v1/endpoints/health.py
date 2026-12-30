@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 from app.core.config import settings
 from app.schemas.reaction import ProviderHealth, CapabilitiesResponse
+from app.services.chemistry.standardizer import DIMORPHITE_AVAILABLE
 from app.services.conformer_providers.registry import conformer_registry
 from app.services.reaction_models import get_reaction_model_provider
 
@@ -41,6 +42,8 @@ async def get_capabilities():
             "crystalLookup": caps.get("crystal", {}).get("available", False),
             "openbabel": caps.get("openbabel", {}).get("available", False),
             "ase": caps.get("ase", {}).get("available", False),
+            "tautomerCanonicalization": True,
+            "phProtonation": DIMORPHITE_AVAILABLE,
             "realtimeSSE": p_health.status != "unavailable",
             "trajectoryPlayback": p_health.status != "unavailable",
             "illustrativeStages": settings.MODEL_PROVIDER == "mock",

@@ -510,6 +510,7 @@ export function App() {
                         setSketcherTargetIdx(idx);
                         setSketcherOpen(true);
                       }}
+                      targetPh={conditions.ph}
                       lang={lang}
                     />
                   ))}

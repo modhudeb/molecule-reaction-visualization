@@ -18,6 +18,8 @@ from app.schemas.molecular import (
     MolecularStructurePayload,
     SaveCompoundRequest,
     LegalCombination,
+    PrepareSpeciesRequest,
+    PrepareSpeciesResponse,
 )
 from app.services.chemistry.rdkit_engine import (
     validate_and_parse_smiles,
@@ -25,6 +27,7 @@ from app.services.chemistry.rdkit_engine import (
     parse_uploaded_mol_or_sdf,
     structure_to_xyz,
 )
+from app.services.chemistry.standardizer import standardize_and_protonate
 from app.services.molecule_lookup.pubchem_client import (
     resolve_compound,
     search_molecule_suggestions,
@@ -81,9 +84,28 @@ async def resolve_molecule(request: ResolveRequest):
 
 
 @router.post("/validate", response_model=ValidateResponse)
-async def validate_smiles(request: ValidateRequest):
+def validate_smiles(request: ValidateRequest):
     """Validate SMILES string and return canonical properties."""
     return validate_and_parse_smiles(request.smiles)
+
+
+@router.post("/prepare", response_model=PrepareSpeciesResponse)
+def prepare_species(request: PrepareSpeciesRequest):
+    """Canonicalize tautomers (RDKit rdMolStandardize) and enumerate pH protomers (Dimorphite-DL)."""
+    try:
+        return standardize_and_protonate(
+            smiles=request.smiles,
+            ph=request.ph,
+            ph_window=request.phWindow,
+            canonicalize_tautomer=request.canonicalizeTautomer,
+            include_protomers=request.includeProtomers,
+            max_variants=request.maxVariants,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        logger.exception("Species preparation failed")
+        raise HTTPException(status_code=500, detail="Species standardization failed.")
 
 
 @router.post("/conformers", response_model=ConformerResponse)

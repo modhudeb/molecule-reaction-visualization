@@ -9,7 +9,7 @@
 
 ## Status Checklist
 
-- [ ] **Point 1** — Drug-Likeness Input Prep: Tautomers & pH-Dependent Protonation
+- [x] **Point 1** — Drug-Likeness Input Prep: Tautomers & pH-Dependent Protonation
 - [ ] **Point 2** — Real Forward Reaction Prediction & Retrosynthesis (Replacing `MockReactionModelProvider`)
 - [ ] **Point 3** — Neural Atom-to-Atom Mapping & Reaction Center Detection
 - [ ] **Point 4** — Reactive ML Interatomic Potentials (MLIPs) — Moving Past `EMT` & Static Conformer Guesswork

@@ -5,6 +5,7 @@ import {
   LegalCombination,
   MolecularInput,
   MolecularStructurePayload,
+  PrepareSpeciesResponse,
   ReactionConditions,
   ReactionResult,
   ResolveResponse,
@@ -100,6 +101,37 @@ class ApiService {
     });
     if (!res.ok) {
       throw new Error("Validation service unreachable");
+    }
+    return await res.json();
+  }
+
+  async prepareSpecies(
+    smiles: string,
+    ph: number = 7.4,
+    options?: {
+      phWindow?: number;
+      canonicalizeTautomer?: boolean;
+      includeProtomers?: boolean;
+      maxVariants?: number;
+    },
+    signal?: AbortSignal
+  ): Promise<PrepareSpeciesResponse> {
+    const res = await fetch(`${API_BASE}/molecules/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        smiles,
+        ph,
+        phWindow: options?.phWindow ?? 0.5,
+        canonicalizeTautomer: options?.canonicalizeTautomer ?? true,
+        includeProtomers: options?.includeProtomers ?? true,
+        maxVariants: options?.maxVariants ?? 16,
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Failed to prepare pH/tautomer species");
     }
     return await res.json();
   }
